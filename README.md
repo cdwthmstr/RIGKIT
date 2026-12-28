@@ -12,7 +12,7 @@ No installer, no dependencies, no telemetry.
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0b1220?style=flat-square&logo=windows&logoColor=white)](#requirements)
 [![PowerShell 5.1+](https://img.shields.io/badge/PowerShell-5.1%2B-2563eb?style=flat-square&logo=powershell&logoColor=white)](#requirements)
-[![Version 4.0.0](https://img.shields.io/badge/version-4.0.0-f59e0b?style=flat-square)](CHANGELOG.md)
+[![Version 4.0.0](https://img.shields.io/badge/version-4.0.0-f59e0b?style=flat-square)](https://github.com/cdwthmstr/RIGKIT/releases/tag/v4.0.0)
 [![MIT license](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 [![Vendor neutral](https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA%20%7C%20Intel-8b5cf6?style=flat-square)](#support-matrix)
 [![Created by Master J.](https://img.shields.io/badge/created%20by-Master%20J.-0ea5e9?style=flat-square)](#credits)
@@ -45,7 +45,7 @@ Windows 10 or Windows 11 with the built-in **Windows PowerShell 5.1**. No instal
 
 ### Run it
 
-1. Download this repository (`Code` > `Download ZIP`) or clone it:
+1. Download **`RIGKIT-v4.0.0.zip`** from [Releases](https://github.com/cdwthmstr/RIGKIT/releases/tag/v4.0.0), use `Code` > `Download ZIP`, or clone it:
 
    ```powershell
    git clone https://github.com/cdwthmstr/RIGKIT.git
