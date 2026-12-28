@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "description": "Hardware score bands for Low-Spec Mode. The score is normalized to 0-100 and each tier's minScore is compared against it. Edit these numbers to tune the recommendation for your fleet.",
+  "categories": {
+    "ram": {
+      "label": "RAM",
+      "bands": [
+        { "max": 4, "points": 0 },
+        { "max": 6, "points": 8 },
+        { "max": 8, "points": 18 },
+        { "max": 12, "points": 30 },
+        { "max": 15, "points": 38 },
+        { "max": 24, "points": 48 },
+        { "max": 9999, "points": 58 }
+      ]
+    },
+    "cores": {
+      "label": "CPU cores",
+      "bands": [
+        { "max": 2, "points": 0 },
+        { "max": 4, "points": 8 },
+        { "max": 6, "points": 22 },
+        { "max": 8, "points": 30 },
+        { "max": 12, "points": 36 },
+        { "max": 999, "points": 40 }
+      ]
+    },
+    "disk": {
+      "label": "System disk",
+      "points": {
+        "HDD": -12,
+        "SSD": 0,
+        "NVMe": 4,
+        "Unknown": 0
+      }
+    },
+    "gpu": {
+      "label": "GPU",
+      "integratedPoints": 4,
+      "unknownPoints": 0,
+      "discreteBands": [
+        { "maxVramMB": 2048, "points": 8 },
+        { "maxVramMB": 4096, "points": 16 },
+        { "maxVramMB": 6144, "points": 22 },
+        { "maxVramMB": 8192, "points": 28 },
+        { "maxVramMB": 999999, "points": 34 }
+      ]
+    }
+  }
+}

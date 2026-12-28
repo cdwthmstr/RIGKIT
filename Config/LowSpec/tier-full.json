@@ -1,0 +1,12 @@
+{
+  "id": "full",
+  "order": 4,
+  "label": "Tier 4 - Full",
+  "summary": "Score 58-100: strong PC with big RAM, many cores or dedicated GPU",
+  "minScore": 58,
+  "actions": [
+    "gaming.gamedvr_off",
+    "gaming.gamemode_on",
+    "storage.clean"
+  ]
+}

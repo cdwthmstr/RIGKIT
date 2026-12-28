@@ -1,0 +1,9 @@
+# Never commit personal logs or machine-specific registry backups
+Logs/
+Backups/
+*.log
+*.reg
+
+# OS junk
+Thumbs.db
+desktop.ini

@@ -1,0 +1,14 @@
+{
+  "id": "balanced",
+  "order": 3,
+  "label": "Tier 3 - Balanced",
+  "summary": "Score 38-57: mid-range PC, decent CPU/RAM or entry GPU",
+  "minScore": 38,
+  "actions": [
+    "power.high_performance",
+    "gaming.gamedvr_off",
+    "gaming.gamemode_on",
+    "visuals.reduce",
+    "storage.clean"
+  ]
+}

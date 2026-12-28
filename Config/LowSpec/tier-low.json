@@ -1,0 +1,15 @@
+{
+  "id": "low",
+  "order": 2,
+  "label": "Tier 2 - Low",
+  "summary": "Score 20-37: budget PC, modest RAM/CPU or iGPU",
+  "minScore": 20,
+  "actions": [
+    "power.high_performance",
+    "gaming.gamedvr_off",
+    "gaming.gamemode_on",
+    "visuals.reduce",
+    "background.apps_off",
+    "storage.clean"
+  ]
+}

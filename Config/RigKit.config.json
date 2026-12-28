@@ -1,0 +1,14 @@
+﻿{
+    "version":  "4.0.0",
+    "defaults":  {
+                     "dnsTarget":  "1.1.1.1",
+                     "domainTarget":  "google.com",
+                     "tcpPort":  443,
+                     "eventHours":  24,
+                     "speedTestMB":  10,
+                     "redactExports":  true,
+                     "keepLanSubnet":  true,
+                     "finishSound":  false,
+                     "uiTheme":  "default"
+                 }
+}

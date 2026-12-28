@@ -1,0 +1,16 @@
+{
+  "id": "aggressive",
+  "order": 1,
+  "label": "Tier 1 - Aggressive",
+  "summary": "Score 0-19: low RAM, HDD, or old/weak CPU",
+  "minScore": 0,
+  "actions": [
+    "power.high_performance",
+    "gaming.gamedvr_off",
+    "gaming.gamemode_on",
+    "gaming.hags_on",
+    "visuals.reduce",
+    "background.apps_off",
+    "storage.clean"
+  ]
+}
