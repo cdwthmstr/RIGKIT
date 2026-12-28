@@ -11,7 +11,8 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 - Hybrid GPU handling: the strongest adapter (discrete over integrated) is used for scoring on laptops with both.
 - Low-Spec warning system: preview warnings, a dedicated HAGS medium-risk warning with default-No confirmation, an extra confirmation for Tier 1 - Aggressive, and a non-reversible cache clean notice.
 - Beginner guide `[I]` with a tier comparison matrix, per-tier ON/OFF with why/pros/cons, and an action reference table.
-- New GitHub-ready README with banner, badges, setup guide, scoring tables, FAQ, and documentation.
+- New GitHub-ready README with pixel-art logo, badges, real UI hero and showcase screenshots, setup guide, scoring tables, FAQ, and documentation.
+- Contributing guide, security policy, and GitHub issue and pull request templates.
 - `-Detect -Json` now includes `gpu.kind`, `gpu.vramMB`, `hasDiscrete`, `bestName`, `bestKind`, `bestVramMB`, `diskType`, and `osBuild`.
 
 ### Changed

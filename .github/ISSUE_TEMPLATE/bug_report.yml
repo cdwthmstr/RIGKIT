@@ -1,0 +1,78 @@
+name: Bug report
+description: Report something in RIGKIT that broke, crashed, or behaved incorrectly.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing RIGKIT. Remove personal data before posting logs, backups, or hardware reports.
+        If this is a security issue, please use the Security tab instead of a public issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear and short description of the bug.
+      placeholder: I pressed [V] in Low-Spec Mode and...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact keys, menu, or CLI flags that trigger the bug.
+      placeholder: |
+        1. Launch Launch_RigKit.bat
+        2. Open GPU Tweaks & Low-Spec
+        3. Press [L] then [I]
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: The guide should open without scrolling issues.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened?
+      placeholder: The line wrapped and the table broke.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version and build
+      placeholder: Windows 11 24H2, build 26100
+    validations:
+      required: true
+  - type: input
+    id: powershell
+    attributes:
+      label: PowerShell version
+      description: Run `$PSVersionTable.PSVersion` in Windows PowerShell 5.1.
+      placeholder: 5.1.26100.x
+    validations:
+      required: true
+  - type: textarea
+    id: detect
+    attributes:
+      label: Redacted -Detect output
+      description: Run `powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect` and paste the output after removing anything private.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or extra context
+      description: Drag screenshots here if helpful. Remove usernames and personal paths first.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed personal data from logs, reports, and screenshots.
+          required: true
+        - label: I am not reporting a security vulnerability here.
+          required: true

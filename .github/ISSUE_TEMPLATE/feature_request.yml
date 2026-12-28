@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest a new tool, scoring tweak, GPU naming pattern, or usability improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation on your PC or in your workflow.
+      placeholder: On my hybrid laptop, Low-Spec Mode recommends...
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like RIGKIT to do?
+      placeholder: Add a naming pattern for this GPU, or adjust the scoring band...
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      placeholder: Any workaround you use today.
+  - type: input
+    id: hardware
+    attributes:
+      label: Relevant hardware or GPU
+      placeholder: Ryzen 5 5600G, Radeon integrated, 31.4 GB RAM, NVMe
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope checks
+      options:
+        - label: This keeps Low-Spec Mode vendor-neutral.
+          required: true
+        - label: This does not add bundled binaries, vendor SDKs, telemetry, or cloud uploads.
+          required: true
+        - label: I understand AMD UMD tuning stays on its own AMD-only gated page.
+          required: true

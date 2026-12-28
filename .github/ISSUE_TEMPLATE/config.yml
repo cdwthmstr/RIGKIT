@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security issue
+    url: https://github.com/cdwthmstr/RIGKIT/security/advisories/new
+    about: Report a vulnerability privately. Do not post personal logs or backups publicly.
+  - name: Quick start and Low-Spec Mode docs
+    url: https://github.com/cdwthmstr/RIGKIT#quick-start
+    about: Read the setup steps, warnings, and Low-Spec reference before opening an issue.
