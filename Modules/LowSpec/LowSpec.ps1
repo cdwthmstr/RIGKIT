@@ -491,7 +491,7 @@ function Show-LowSpecPreview {
     $c = Get-LowSpecPlanCounts -Plan $Plan
     Write-Host ''
     Write-Host "  ${cyn}:: PREVIEW: $($Tier.label.ToUpper()) - $($c.WillRun) of $($c.Total) actions will run, $($c.Skip) skipped, $($c.Off) off ::$rst"
-    Write-Host "  ${gry}Windows-level tweaks lang, walang AMD LodAdj / UMD registry dito.$rst"
+    Write-Host "  ${gry}Windows-level tweaks only. No AMD LodAdj or UMD registry keys here.$rst"
     Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
     foreach ($e in $Plan) { Write-LowSpecPlanLine -Entry $e }
     Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"

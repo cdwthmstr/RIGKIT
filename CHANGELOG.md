@@ -21,6 +21,7 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 - GPU Tweaks is now a two-page hub: `[L]` Low-Spec Mode (all GPUs) and `[A]` AMD UMD Profiles (AMD only).
 - Low-Spec tiers use `minScore` thresholds from `Config/LowSpec/tier-*.json`; legacy `when` rules remain as a fallback.
 - System disk detection reports `NVMe` separately from `SSD`, matching the scoring configuration.
+- Low-Spec preview subtitle uses plain English for consistent UI copy across all modules.
 
 ### Fixed
 

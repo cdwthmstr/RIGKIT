@@ -123,7 +123,7 @@ Example results:
 
 | Hardware profile | Raw / 136 | Score | Recommended tier |
 |---|---|---|---|
-| 4 GB RAM, 2 cores, HDD, integrated GPU | -8 (clamped) | 0 | Tier 1 - Aggressive |
+| 4 GB RAM, 2 cores, HDD, integrated GPU | -8 | 0 (clamped) | Tier 1 - Aggressive |
 | 8 GB RAM, 4 cores, SSD, integrated GPU | 30 | 22 | Tier 2 - Low |
 | 12 GB RAM, 6 cores, SSD, integrated GPU | 56 | 41 | Tier 3 - Balanced |
 | 15.9 GB RAM, 6 cores, NVMe, RTX 3060 12 GB | 108 | 79 | Tier 4 - Full |
