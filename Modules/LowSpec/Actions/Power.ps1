@@ -48,10 +48,43 @@ function Get-LowSpecHighPerformanceGuid {
     return $null
 }
 
+function Get-LowSpecUltimatePerformanceGuid {
+    param([switch]$CreateIfMissing)
+    $canonical = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+    try {
+        $list = (& powercfg.exe /list 2>$null | Out-String)
+        if ($list -match [regex]::Escape($canonical)) { return $canonical }
+        foreach ($line in ($list -split "`r?`n")) {
+            if ($line -match '(?i)ultimate performance') {
+                if ($line -match '([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})') {
+                    return $Matches[1].ToLower()
+                }
+            }
+        }
+        if ($CreateIfMissing) {
+            # Ultimate Performance is hidden by default. Duplicate Microsoft's
+            # template only on apply, never during preview / dry-run.
+            $dup = (& powercfg.exe -duplicatescheme $canonical 2>$null | Out-String)
+            if ($dup -match '([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})') {
+                return $Matches[1].ToLower()
+            }
+        }
+    } catch {}
+    return $null
+}
+
 function Invoke-LowSpecPowerApply {
-    $target = Get-LowSpecHighPerformanceGuid
-    if (-not $target) {
-        return @{ Ok = $false; Message = 'Could not find or create the High Performance power plan.' }
+    param([string]$Profile = 'high')
+    if ($Profile -eq 'ultimate') {
+        $target = Get-LowSpecUltimatePerformanceGuid -CreateIfMissing
+        if (-not $target) {
+            return @{ Ok = $false; Message = 'Could not find or create the Ultimate Performance power plan.' }
+        }
+    } else {
+        $target = Get-LowSpecHighPerformanceGuid
+        if (-not $target) {
+            return @{ Ok = $false; Message = 'Could not find or create the High Performance power plan.' }
+        }
     }
     $out = (& powercfg.exe /setactive $target 2>&1 | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) {

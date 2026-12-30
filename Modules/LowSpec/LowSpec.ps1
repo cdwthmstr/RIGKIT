@@ -13,9 +13,10 @@ $script:LowSpecConfigDir = Join-Path $script:LowSpecRoot 'Config\LowSpec'
 # CATALOG + TIER LOADING
 # ------------------------------------------------------------------------------
 function Get-LowSpecActionCatalog {
-    $order = @('power.high_performance','gaming.gamedvr_off','gaming.gamemode_on','gaming.hags_on','visuals.reduce','background.apps_off','storage.clean')
+    $order = @('power.high_performance','power.ultimate_performance','gaming.gamedvr_off','gaming.gamemode_on','gaming.hags_on','gaming.fso_off','visuals.reduce','background.apps_off','storage.clean')
     $builtins = @(
-        @{ Id = 'power.high_performance'; Module = 'Power'; Label = 'High Performance power plan'; Effect = 'Less stutter, steadier clocks (uses more power)'; Risk = 'low'; Kind = 'power' }
+        @{ Id = 'power.high_performance'; Module = 'Power'; Label = 'High Performance power plan'; Effect = 'Less stutter, steadier clocks (uses more power)'; Risk = 'low'; Kind = 'power'; PowerProfile = 'high' }
+        @{ Id = 'power.ultimate_performance'; Module = 'Power'; Label = 'Ultimate Performance power plan'; Effect = 'Maximum performance; hidden Windows plan is created/enabled (uses more power)'; Risk = 'low'; Kind = 'power'; PowerProfile = 'ultimate' }
         @{ Id = 'storage.clean'; Module = 'Storage'; Label = 'Temp + shader cache clean'; Effect = 'Frees disk space; shader cache rebuilds on next launch'; Risk = 'low'; Kind = 'clean'; Reversible = $false }
     )
     $candidates = New-Object System.Collections.Generic.List[object]
@@ -403,6 +404,22 @@ function Set-LowSpecRegValue {
         'DWord'        { New-ItemProperty -LiteralPath $Path -Name $Name -Value ([int]$Value) -PropertyType DWord -Force | Out-Null }
         'QWord'        { New-ItemProperty -LiteralPath $Path -Name $Name -Value ([int64]$Value) -PropertyType QWord -Force | Out-Null }
         'ExpandString' { New-ItemProperty -LiteralPath $Path -Name $Name -Value ([string]$Value) -PropertyType ExpandString -Force | Out-Null }
+        'MultiString'  {
+            $items = @()
+            if ($Value -is [System.Array]) { $items = @($Value | ForEach-Object { [string]$_ }) }
+            elseif ($null -ne $Value) { $items = @([string]$Value) }
+            New-ItemProperty -LiteralPath $Path -Name $Name -Value ([string[]]$items) -PropertyType MultiString -Force | Out-Null
+        }
+        'Binary'       {
+            $bytes = @()
+            if ($Value -is [byte[]]) { $bytes = $Value }
+            elseif ($Value -is [System.Array]) { $bytes = [byte[]]$Value }
+            elseif ($null -ne $Value) {
+                $hex = @(([string]$Value) -split '\s*,\s*' | ForEach-Object { [Convert]::ToByte($_, 16) })
+                $bytes = [byte[]]$hex
+            }
+            New-ItemProperty -LiteralPath $Path -Name $Name -Value ([byte[]]$bytes) -PropertyType Binary -Force | Out-Null
+        }
         default        { New-ItemProperty -LiteralPath $Path -Name $Name -Value ([string]$Value) -PropertyType String -Force | Out-Null }
     }
 }
@@ -431,6 +448,9 @@ function Get-LowSpecPlanWarnings {
         if ($ids -contains 'background.apps_off') {
             $warn += "Background apps off stops Store/UWP apps from running and notifying while in the background. Reversible from the backup."
         }
+    }
+    if ($ids -contains 'power.ultimate_performance') {
+        $warn += "Ultimate Performance is a high-power plan: it can increase heat and drain laptop battery faster. RIGKIT creates the hidden Windows plan only when you apply."
     }
     if ($ids -contains 'gaming.hags_on') {
         $warn += "HAGS is MEDIUM risk: it writes HKLM GraphicsDrivers\HwSchMode and needs a reboot. On old or unsupported drivers it can cause stutter, crashes or a black screen. You will be asked again during apply; default is No."
@@ -496,6 +516,11 @@ function Show-LowSpecPreview {
     foreach ($e in $Plan) { Write-LowSpecPlanLine -Entry $e }
     Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
     Show-LowSpecWarnings -Tier $Tier -Plan $Plan
+    if (Get-Command Show-LowSpecGpuTweakSuggestions -ErrorAction SilentlyContinue) {
+        if ([string]$Tier.id -ne 'gpu-tweaks') {
+            Show-LowSpecGpuTweakSuggestions -Tier $Tier -Hw $script:RigKitHw
+        }
+    }
 }
 
 function Show-LowSpecDiff {
@@ -517,8 +542,13 @@ function Show-LowSpecDiff {
         if ($e.State -eq 'OFF') { continue }
         if ($a.Kind -eq 'power') {
             $cur = Get-LowSpecPowerSchemeName -Guid (Get-LowSpecActivePowerSchemeGuid)
-            $tgt = Get-LowSpecHighPerformanceGuid
-            $tgtName = if ($tgt) { Get-LowSpecPowerSchemeName -Guid $tgt } else { '(not available)' }
+            if ([string]$a.PowerProfile -eq 'ultimate') {
+                $tgt = Get-LowSpecUltimatePerformanceGuid
+                $tgtName = if ($tgt) { Get-LowSpecPowerSchemeName -Guid $tgt } else { 'Ultimate Performance (hidden; created on apply)' }
+            } else {
+                $tgt = Get-LowSpecHighPerformanceGuid
+                $tgtName = if ($tgt) { Get-LowSpecPowerSchemeName -Guid $tgt } else { '(not available)' }
+            }
             Write-Host "        ${slv}Active plan${rst} : ${wht}$cur$rst ${gry}->${rst} ${yel}$tgtName$rst"
         } elseif ($a.Kind -eq 'clean') {
             Write-Host "        ${slv}Would clean${rst} : ${wht}$(Get-LowSpecCleanPreview)$rst"
@@ -549,7 +579,7 @@ function Invoke-LowSpecApply {
     foreach ($e in $Plan) {
         if ($e.State -eq 'ON') { $selected += $e }
         elseif ($e.State -eq 'ASK') {
-            if ($e.Action.Id -eq 'gaming.hags_on') {
+            if ($e.Action.Id -eq 'gaming.hags_on' -or $e.Action.ActionRef -eq 'gaming.hags_on') {
                 Write-Host ''
                 Write-Host "  ${yel}!! HAGS WARNING - MEDIUM RISK !!$rst"
                 Write-Host "  ${wht}$($e.Action.Label)$rst"
@@ -615,7 +645,8 @@ function Invoke-LowSpecApply {
         $a = $e.Action
         $ok = $true
         if ($a.Kind -eq 'power') {
-            $r = Invoke-LowSpecPowerApply
+            $powerProfile = if ($a.PowerProfile) { [string]$a.PowerProfile } else { 'high' }
+            $r = Invoke-LowSpecPowerApply -Profile $powerProfile
             $ok = [bool]$r.Ok
             if (-not $ok) { Write-Host "  ${red}[FAIL]$rst $($a.Label): $($r.Message)" }
         } elseif ($a.Kind -eq 'clean') {
@@ -650,6 +681,17 @@ function Get-LowSpecBackups {
     $vault = Get-LowSpecVaultDir
     if (-not (Test-Path -LiteralPath $vault)) { return @() }
     return @(Get-ChildItem -LiteralPath $vault -Filter 'LowSpec_*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+}
+
+function Invoke-LowSpecUndoLastApply {
+    $all = @(Get-LowSpecBackups)
+    if ($all.Count -eq 0) {
+        return @{ Ok = $false; None = $true; Message = 'No LowSpec backup found in Backups\ yet. Apply a tier or GPU tweak first.'; Restored = 0; Removed = 0; Errors = @(); PowerRestored = $null; FileName = '' }
+    }
+    $target = $all[0]
+    $r = Restore-LowSpecBackup -Path $target.FullName
+    $r.FileName = $target.Name
+    return $r
 }
 
 function Restore-LowSpecBackup {
@@ -906,12 +948,20 @@ function Show-LowSpecMenu {
         $scoreLine = "Score $($hs.Score)/100: $(Get-LowSpecScoreBreakdownShort -Hw $hw)"
         $backups  = @(Get-LowSpecBackups)
         $lastApply = if ($backups.Count -gt 0) { $backups[0].Name } else { 'none yet' }
+        $tweakLine = 'none for this tier'
+        $tweakCount = 0
+        if (Get-Command Get-GpuPerfTweakSuggestionLine -ErrorAction SilentlyContinue) {
+            $matchedTweaks = @(Get-GpuPerfTweaks -Hw $hw -Tier $rec)
+            $tweakCount = $matchedTweaks.Count
+            $tweakLine = Get-GpuPerfTweakSuggestionLine -Tier $rec -Hw $hw
+        }
 
         $header = {
             Show-LowSpecBanner
             Write-Host "  ${slv}CPU:$rst ${wht}$($hw.CpuName)$rst ${gry}($coresTxt)$rst   ${slv}RAM:$rst ${wht}$ramTxt$rst   ${slv}Disk:$rst ${wht}$diskTxt$rst"
             Write-Host "  ${slv}GPU:$rst ${wht}$gpuName$rst $vendorTag ${gry}[$gpuKindTxt]$rst   ${slv}Auto-detect:$rst ${yel}$recLabel$rst ${gry}($($hs.Score)/100)$rst"
             Write-Host "  ${gry}$scoreLine | Windows tweaks only, never LodAdj.$rst"
+            Write-Host "  ${pur}Suggested GPU / Performance Tweaks:$rst ${gry}$tweakLine (never auto-applied)$rst"
             Write-Host "  ${gry}Pick a tier or [A], press [I] for the beginner guide, [V] to preview first, [U] to undo. Last: $lastApply$rst"
             Write-Host ''
         }
@@ -927,6 +977,7 @@ function Show-LowSpecMenu {
             $items += @{ Key = "$n"; Label = $t.label; Color = $(if ($isRec) { $grn } else { $cyn }); Desc = $desc }
             $n++
         }
+        $items += @{ Key = 'G'; Label = 'GPU / Performance Tweaks (Config)'; Color = $pur; Desc = "Suggested matches: $tweakCount (never auto-applied; preview separately)" }
         $items += @{ Key = 'I'; Label = 'What is this? (Beginner Guide)'; Color = $cyn; Desc = 'Tier table, ON/OFF per tier, why, pros & cons, action reference' }
         $items += @{ Key = 'C'; Label = 'Custom Toggles'; Color = $pur; Desc = 'Pick which actions to turn ON or OFF' }
         $items += @{ Key = 'V'; Label = 'Preview Diff (Recommended Tier)'; Color = $cyn; Desc = 'Current -> target values, read-only' }
@@ -936,20 +987,18 @@ function Show-LowSpecMenu {
         $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'lowspec'
         if ($opt -eq 'BACK' -or $opt -eq 'B') { return }
 
+        if ($opt -eq 'G') { Show-GpuPerfTweaksMenu -Hw $hw; continue }
         if ($opt -eq 'I') { Show-LowSpecGuide; continue }
 
         if ($opt -eq 'U') {
-            $all = @(Get-LowSpecBackups)
-            if ($all.Count -eq 0) {
-                Write-Host ''
-                Write-Host "  ${yel}[NONE]$rst No LowSpec backup found in Backups\ yet. Apply a tier first."
+            $r = Invoke-LowSpecUndoLastApply
+            Write-Host ''
+            if ($r.None) {
+                Write-Host "  ${yel}[NONE]$rst $($r.Message)"
                 Read-Host "  Press Enter to continue"
             } else {
-                $target = $all[0]
-                Write-Host ''
                 Write-Host "  ${cyn}:: UNDO LAST APPLY ::$rst"
-                Write-Host "  ${slv}Restoring:${rst} $($target.Name)"
-                $r = Restore-LowSpecBackup -Path $target.FullName
+                Write-Host "  ${slv}Restoring:${rst} $($r.FileName)"
                 if ($r.Ok) {
                     Write-Host "  ${grn}[RESTORED]$rst $($r.Restored) registry value(s) restored, $($r.Removed) added value(s) removed."
                     if ($null -ne $r.PowerRestored) {

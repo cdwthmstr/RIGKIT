@@ -10,7 +10,7 @@ param(
 )
 
 $ToolkitRoot = $PSScriptRoot
-foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1')) {
+foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
     $modPath = Join-Path $ToolkitRoot $mod
     if (Test-Path -LiteralPath $modPath) { . $modPath }
 }
@@ -1152,11 +1152,12 @@ function Show-GpuTweaksMenu {
         $header = {
             Show-GpuTweaksBanner
             Write-Host "  ${slv}GPU:$rst ${wht}$gpuName$rst $vendorTag ${gry}[$slotLabel]$rst   ${slv}Status:$rst ${yel}$amdState$rst"
-            Write-Host "  ${gry}Two pages: Low-Spec Mode works on every GPU; AMD UMD Profiles is Radeon-only.$rst"
+            Write-Host "  ${gry}Three pages: Low-Spec + GPU / Performance Tweaks work on every GPU; AMD UMD is Radeon-only.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = 'L'; Label = 'Low-Spec Mode (All GPUs)';   Color = $grn; Desc = 'Windows-level tweaks, tiers, preview diff & undo' },
+            @{ Key = 'P'; Label = 'GPU / Performance Tweaks';   Color = $cyn; Desc = 'Config-driven tweaks matched to GPU vendor + tier' },
             @{ Key = 'A'; Label = 'AMD UMD Profiles (AMD only)'; Color = $(if ($gpuMatched) { $yel } else { $gry }); Desc = $(if ($gpuMatched) { 'LodAdj levels 1-6, Hybrid, diff & reset (Radeon)' } else { "Not available on $gpuVendor - read-only / N/A" }) },
             @{ Key = 'B'; Label = 'Back to Hub';                Color = $gry; Desc = 'Return to RIGKIT main menu' }
         )
@@ -1165,6 +1166,7 @@ function Show-GpuTweaksMenu {
             'BACK' { return }
             'B'    { return }
             'L'    { Show-LowSpecMenu }
+            'P'    { Show-GpuPerfTweaksMenu }
             'A'    { Show-PotatoMenu }
         }
     }

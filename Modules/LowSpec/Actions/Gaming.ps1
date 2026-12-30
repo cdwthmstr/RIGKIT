@@ -39,5 +39,19 @@ function Get-LowSpecGamingActions {
                 @{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; Name = 'HwSchMode'; Kind = 'DWord'; Value = 2 }
             )
         }
+        @{
+            Id      = 'gaming.fso_off'
+            Module  = 'Gaming'
+            Label   = 'Fullscreen Optimization FIX'
+            Effect  = 'Disables fullscreen optimizations for games; restart games to apply'
+            Risk    = 'low'
+            Ops     = @(
+                @{ Path = 'HKCU:\System\GameConfigStore'; Name = 'GameDVR_FSEBehavior'; Kind = 'DWord'; Value = 2 }
+                @{ Path = 'HKCU:\System\GameConfigStore'; Name = 'GameDVR_FSEBehaviorMode'; Kind = 'DWord'; Value = 2 }
+                @{ Path = 'HKCU:\System\GameConfigStore'; Name = 'GameDVR_HonorUserFSEBehaviorMode'; Kind = 'DWord'; Value = 1 }
+                @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR'; Name = 'GameDVR_DXGIHonorFSEWindowsCompatible'; Kind = 'DWord'; Value = 1 }
+                @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR'; Name = 'GameDVR_EFSEFeatureFlags'; Kind = 'DWord'; Value = 0 }
+            )
+        }
     )
 }
