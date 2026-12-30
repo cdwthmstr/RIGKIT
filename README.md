@@ -4,10 +4,10 @@
 
 # RIGKIT: Windows PC Toolkit
 
-**One console. Every GPU. A smarter Low-Spec Mode.**
+**One console. Every PC job. Low-Spec Mode included.**
 
 RIGKIT is a vendor-neutral Windows 10 and 11 toolkit for diagnostics, safe cleanups,<br />
-network checks, registry backups, and hardware-aware Low-Spec tuning.<br />
+network checks, registry backups, system health tools, and hardware-aware Low-Spec tuning.<br />
 No installer, no dependencies, no telemetry.
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0b1220?style=flat-square&logo=windows&logoColor=white)](#requirements)
@@ -17,23 +17,23 @@ No installer, no dependencies, no telemetry.
 [![Vendor neutral](https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA%20%7C%20Intel-8b5cf6?style=flat-square)](#support-matrix)
 [![Created by Master J.](https://img.shields.io/badge/created%20by-Master%20J.-0ea5e9?style=flat-square)](#credits)
 
-<sub>**English** · [Quick start](#quick-start) · [Showcases](#showcases) · [Low-Spec Mode](#low-spec-mode) · [Hardware detection](#hardware-detection) · [CLI](#cli-and-automation) · [Safety](#safety-and-privacy) · [FAQ](#faq)</sub>
+<sub>**English** · [Quick start](#quick-start) · [Toolkit tour](#toolkit-tour) · [Low-Spec Mode](#low-spec-mode) · [Hardware detection](#hardware-detection) · [CLI](#cli-and-automation) · [Safety](#safety-and-privacy) · [FAQ](#faq)</sub>
 
-<a href="#quick-start"><img alt="Quick start" src="https://img.shields.io/badge/Quick%20start-0ea5e9?style=for-the-badge&logo=windows&logoColor=white" height="40"></a> <a href="#low-spec-mode"><img alt="Explore Low-Spec Mode" src="https://img.shields.io/badge/Low--Spec%20Mode-22c55e?style=for-the-badge" height="40"></a> <a href="#cli-and-automation"><img alt="CLI reference" src="https://img.shields.io/badge/CLI%20reference-1e293b?style=for-the-badge&logo=powershell&logoColor=white" height="40"></a>
+<a href="#quick-start"><img alt="Quick start" src="https://img.shields.io/badge/Quick%20start-0ea5e9?style=for-the-badge&logo=windows&logoColor=white" height="40"></a> <a href="#toolkit-tour"><img alt="Toolkit tour" src="https://img.shields.io/badge/Toolkit%20tour-22c55e?style=for-the-badge" height="40"></a> <a href="#cli-and-automation"><img alt="CLI reference" src="https://img.shields.io/badge/CLI%20reference-1e293b?style=for-the-badge&logo=powershell&logoColor=white" height="40"></a>
 
 <br />
 
-<a href="assets/readme/hero.png"><img src="assets/readme/hero.png" alt="RIGKIT Low-Spec Mode console on a Windows PC with a Ryzen 5 5600G, 31.4 GB RAM, NVMe disk, and integrated Radeon graphics. The hardware score is 65 out of 100 with RAM +58, CPU +22, Disk +4, and GPU +4. The recommended tier is Tier 4 - Full." width="1000" /></a>
+<a href="assets/readme/hub-hero.png"><img src="assets/readme/hub-hero.png" alt="RIGKIT v4.0.0 main hub on a Windows PC showing six modules: System and Diagnostics, GPU Tweaks and Low-Spec, Cleaner and Organizer, Backup and Safety Vault, Network and Ping Center, and System Health and Tools, with a side card summarizing the whole toolkit." width="1000" /></a>
 
-<sub>RIGKIT Low-Spec Mode on a real PC. The <b>65/100</b> score comes from live hardware detection before anything is changed. Recommended tier: <b>Tier 4 - Full</b>.</sub>
+<sub>The RIGKIT main hub on a real PC. Six modules, one console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
 
 </div>
 
 ## What RIGKIT does
 
-Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and you get an arrow-key menu for hardware diagnostics, safe cache cleanup, network troubleshooting, system health cards, guided repairs, privacy toggles, and a registry backup vault.
+Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and pick from six modules: **System & Diagnostics**, **GPU Tweaks & Low-Spec**, **Cleaner & Organizer**, **Backup & Safety Vault**, **Network & Ping Center**, and **System Health & Tools**. Each one opens a live dashboard header with real numbers from your PC, then an arrow-key menu with hotkeys, `/` search, and plain-language descriptions.
 
-The flagship feature is **Low-Spec Mode**, rebuilt in v4.0.0 to work on any GPU vendor. It reads your real CPU, RAM, disk, GPU class, and VRAM, turns those facts into a **0-100 hardware score**, and recommends one of four tiers from plain config files. Every tier is previewed before it runs, every registry and power-plan change is snapshotted first, and `[U] Undo Last Apply` restores the previous state. Temp and shader cache cleanup is the only action that cannot be undone, and the preview says so before you confirm.
+The flagship inside module 2 is **Low-Spec Mode**, rebuilt in v4.0.0 to work on any GPU vendor. It reads your real CPU, RAM, disk, GPU class, and VRAM, turns those facts into a **0-100 hardware score**, and recommends one of four tiers from plain config files. Every tier is previewed before it runs, every registry and power-plan change is snapshotted first, and `[U] Undo Last Apply` restores the previous state. Temp and shader cache cleanup is the only action that cannot be undone, and the preview says so before you confirm.
 
 RIGKIT is not an installer, not a driver mod, and not a wrapper around someone else's scripts. Everything runs locally from this folder on the built-in Windows PowerShell 5.1.
 
@@ -52,8 +52,9 @@ Windows 10 or Windows 11 with the built-in **Windows PowerShell 5.1**. No instal
    cd RIGKIT
    ```
 
-2. Double-click **`Launch_RigKit.bat`**. Approve the UAC prompt once. RIGKIT opens a centered, borderless console and sizes it for its menu grid, or uses a comfortable centered window inside Windows Terminal when available.
-3. Move with the **Up/Down arrows** and press **Enter**, or press the highlighted hotkey letter directly. Press `/` in any menu to filter items, `Esc` to go back, and `Q` or `Alt+F4` to close.
+2. Double-click **`Launch_RigKit.bat`**. Approve the UAC prompt once. RIGKIT opens a centered, borderless console sized for its menu grid, or uses a comfortable centered window inside Windows Terminal when available.
+3. If display scaling or a small screen makes the layout look cramped or cut off, **drag any window edge or corner to resize it**. RIGKIT keeps its resize frame even without a title bar, so the window stays resizable.
+4. Move with the **Up/Down arrows** and press **Enter**, or press the highlighted hotkey letter directly. Press `/` in any menu to filter items, `Esc` to go back, and `Q` or `Alt+F4` to close.
 
 **Optional zero-UAC launch:** run `Install_AdminTask.bat` once. It registers the `RIGKIT_Elevated` scheduled task, so future launches from `Launch_RigKit.bat` open elevated without a UAC prompt. Re-run it if you move the folder.
 
@@ -66,9 +67,49 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect
 
 The first prints every flag. The second prints a read-only hardware report and capability map for your PC.
 
-## Showcases
+## Toolkit tour
 
-Every screen below was captured from RIGKIT v4.0.0 running on a real Windows 11 machine. Click any image to open it at full resolution.
+Every screen below was captured from RIGKIT v4.0.0 running on a real Windows 11 machine. These are read-only views and headers, so nothing was changed on the test PC. Click any image to open it at full resolution.
+
+### System & Diagnostics
+
+<a href="assets/readme/diagnostics.png"><img src="assets/readme/diagnostics.png" alt="RIGKIT System and Diagnostics screen with CPU load, RAM usage bar, uptime, power plan, GPU driver info, shader cache sizes, storage drive bars, and menu options for live monitor, full system info, top processes, GPU diagnostics, refresh, and report export." width="860" /></a>
+
+Module `[1]` opens with a live snapshot header: CPU load, RAM usage, uptime, active power plan, GPU and driver slot, shader cache sizes, temp folder size, and per-drive storage bars. From there you can run the `[M]` 1s Live Monitor, `[I]` Full System Info, `[P]` Top Processes, `[U]` Uptime & RAM Snapshot, `[G]` GPU & Driver Diagnostics, `[R]` Refresh Snapshot, or `[E]` Export Report to `Logs\`.
+
+### GPU Tweaks & Low-Spec
+
+<a href="assets/readme/low-spec.png"><img src="assets/readme/low-spec.png" alt="RIGKIT Low-Spec Mode console on a Windows PC with a Ryzen 5 5600G, 31.4 GB RAM, NVMe disk, and integrated Radeon graphics. The hardware score is 65 out of 100 with RAM +58, CPU +22, Disk +4, and GPU +4. The recommended tier is Tier 4 - Full." width="860" /></a>
+
+Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
+
+### Cleaner & Organizer
+
+<a href="assets/readme/cleaner.png"><img src="assets/readme/cleaner.png" alt="RIGKIT Cleaner and Organizer screen showing drive storage bars, scanned sizes for Temp, Shader, and Thumbs caches, Recycle Bin, Windows Update cache, loose Downloads files, and cleanup plus Downloads organizer options." width="860" /></a>
+
+Module `[3]` scans first and shows sizes before anything is deleted: User Temp, Windows Temp, DirectX and vendor shader caches, thumbnail cache, Recycle Bin, and Windows Update plus Delivery Optimization caches. Pick safe cache only, safe plus Recycle Bin, update cache only, or everything, and `[O]` runs the Downloads Organizer to sort loose files into Images, Videos, Audio, Documents, Archives, Installers, and more. Locked files are skipped automatically.
+
+### Backup & Safety Vault
+
+<a href="assets/readme/vault.png"><img src="assets/readme/vault.png" alt="RIGKIT Backup and Safety Vault screen showing options to run a driver and registry sanity check, create a timestamped backup, create or view system restore points, restore a .reg backup, and view or export activity logs." width="860" /></a>
+
+Module `[4]` is your undo drawer. It runs a driver and registry sanity check across display slots and UMD health, creates timestamped `.reg` backups of the active display slot in `Backups\`, creates and lists System Restore Points, verifies and restores backups, and shows or exports the activity history from `rigkit_history.log`. Low-Spec snapshots land in the same `Backups\` folder.
+
+### Network & Ping Center
+
+<a href="assets/readme/network.png"><img src="assets/readme/network.png" alt="RIGKIT Network and Ping Center screen showing a live network header with adapter, ping, DNS, proxy, and link speed, followed by ping tests, IP info, DNS switcher, port tools, Network Health Card, Wi-Fi quality, speed test, DNS benchmark, and bounded port scanner." width="860" /></a>
+
+Module `[5]` is a full network workbench with a live status header for adapter, ping, DNS, proxy, and link speed. It covers one-click ping tests, gateway and custom host ping, IP and adapter details, DNS and ARP flush, a DNS switcher, active port checks, DNS lookup, TCP port testing, traceroute, adapter restart, Winsock reset, Network Health Card, Wi-Fi link quality, Cloudflare speed test, proxy check, deep snapshot, DNS benchmark, bounded port scanner, and a built-in cheatsheet. Read-only tools are marked `[SAFE]`, and riskier ones carry their own tags.
+
+### System Health & Tools
+
+<a href="assets/readme/tools.png"><img src="assets/readme/tools.png" alt="RIGKIT System Health and Tools screen showing quick all-in-one health check, Event Viewer errors, startup manager, service health, crash dumps, firewall and Secure Boot and Defender card, time sync, guided DISM then SFC repair, disk health, privacy toggles, redacted export, and More Tools." width="860" /></a>
+
+Module `[6]` bundles the daily-driver checks: `[K]` Quick Health Check across network, security, reboot, time, disk, and RAM; `[E]` Event Viewer errors for the last 24 hours; `[S]` Startup Manager with backup; `[V]` Automatic services health; `[C]` crash dumps and bugchecks; `[F]` Firewall, Secure Boot, TPM, and Defender card; `[M]` W32Time status; `[R]` guided DISM then SFC repair with a dry-run default; `[D]` disk health with an 85% warning; `[Y]` privacy quick toggles with automatic backup and undo; and `[X]` redacted report export. Press `[9]` for More Tools such as battery report, Windows Update status, theme, and finish sound.
+
+## Low-Spec Mode
+
+Low-Spec Mode is a bundle of plain **Windows-level switches**: power plan, Game DVR, Game Mode, optional HAGS, transparency and animations, background apps, and temp plus shader cache cleanup. It never touches AMD `LodAdj`, NVIDIA driver settings, or Intel graphics keys.
 
 ### Preview first, warnings included
 
@@ -81,22 +122,6 @@ Pick a tier and RIGKIT shows exactly what will run, what will be skipped, and wh
 <a href="assets/readme/guide.png"><img src="assets/readme/guide.png" alt="RIGKIT Low-Spec Mode beginner guide showing the detected PC summary, a 65 out of 100 score, and a tier comparison table with ON, ASK, and off values for every action." width="860" /></a>
 
 Press `[I]` inside Low-Spec Mode for a plain-language explanation of the score, why each action is included or left off, and a side-by-side tier table. It prints your current PC and score at the top so the recommendation makes sense in context.
-
-### Hardware diagnostics that adapt to your GPU
-
-<a href="assets/readme/detect.png"><img src="assets/readme/detect.png" alt="RIGKIT hardware report listing the CPU, primary GPU, VRAM, memory, NVMe system disk, display adapters, registry slots, shader caches, and capability flags." width="860" /></a>
-
-`-Detect` prints every display adapter, real VRAM, display-class registry slots, detected shader caches, and capability flags. Add `-Json` for machine-readable output. Reports are read-only, and `-Export` redacts MAC addresses, IP addresses, user paths, computer name, and username locally.
-
-### AMD UMD profiles stay on their own gated page
-
-<a href="assets/readme/amd.png"><img src="assets/readme/amd.png" alt="RIGKIT GPU Tweaks screen showing the AMD UMD Profiles page with Levels 1 through 6, Hybrid Balance, live registry diff, and reset options for a Radeon slot." width="860" /></a>
-
-The classic Levels 1-6 `LodAdj` profiles live behind `[A] AMD UMD Profiles` in the GPU Tweaks hub. That page only writes when an AMD `\UMD` slot exists. On NVIDIA, Intel, or unknown GPUs the page stays visible, explains why tuning is unavailable, and writes nothing. Low-Spec Mode stays open to every vendor on its own separate page.
-
-## Low-Spec Mode
-
-Low-Spec Mode is a bundle of plain **Windows-level switches**: power plan, Game DVR, Game Mode, optional HAGS, transparency and animations, background apps, and temp plus shader cache cleanup. It never touches AMD `LodAdj`, NVIDIA driver settings, or Intel graphics keys.
 
 ### How the smart detection works
 
@@ -206,6 +231,10 @@ Edit a tier file to move its threshold or change its action list:
 
 ## Hardware detection
 
+<a href="assets/readme/detect.png"><img src="assets/readme/detect.png" alt="RIGKIT hardware report listing the CPU, primary GPU, VRAM, memory, NVMe system disk, display adapters, registry slots, shader caches, and capability flags." width="860" /></a>
+
+`-Detect` prints every display adapter, real VRAM, display-class registry slots, detected shader caches, and capability flags. Add `-Json` for machine-readable output. Reports are read-only, and `-Export` redacts MAC addresses, IP addresses, user paths, computer name, and username locally.
+
 `Get-RigKitHardware` in `Core/Detect.ps1` returns one object that every module can use:
 
 | Field | Meaning |
@@ -244,6 +273,12 @@ No module matches vendor strings on its own. Adding deeper NVIDIA or Intel tunin
 | AMD UMD profiles (Levels 1-6, `LodAdj`, `TFQ`, `ForceSimpleShader`) | **yes** | not yet (`gpu.tuning.nvidia = false`) | not yet (`gpu.tuning.intel = false`) | n/a |
 
 \* NVIDIA and Intel cache paths are detected and only offered when the folder exists. Tuning on NVIDIA and Intel is deliberately gated: the AMD UMD page stays visible, every action explains why it cannot run, and nothing is written to the registry.
+
+## AMD UMD profiles
+
+<a href="assets/readme/amd.png"><img src="assets/readme/amd.png" alt="RIGKIT GPU Tweaks screen showing the AMD UMD Profiles page with Levels 1 through 6, Hybrid Balance, live registry diff, and reset options for a Radeon slot." width="860" /></a>
+
+The classic Levels 1-6 `LodAdj` profiles live behind `[A] AMD UMD Profiles` in the GPU Tweaks hub. That page only writes when an AMD `\UMD` slot exists. On NVIDIA, Intel, or unknown GPUs the page stays visible, explains why tuning is unavailable, and writes nothing. Low-Spec Mode stays open to every vendor on its own separate page.
 
 AMD UMD page keys: `[1]` Level 1 - Light Potato, `[H]` Level 1.5 - Hybrid Balance, `[2]` Level 2 - Soft Clay, `[3]` Level 3 - Medium Clay, `[4]` Level 4 - Heavy Clay, `[5]` Level 5 - Full Clay, `[6]` Level 6 - Max Potato, `[V]` View Live Registry Diff, `[R]` Reset to Stock Default, `[B]` Back to GPU Tweaks.
 
@@ -335,6 +370,9 @@ Open an issue with your `-Detect` output. The classifier uses vendor naming patt
 **Does Low-Spec Mode replace AMD UMD potato tweaks?**
 No. Low-Spec Mode only applies plain Windows settings. AMD UMD profiles remain separate on their own page and remain gated to AMD hardware with a `\UMD` slot.
 
+**The layout looks cramped or cut off on my display. Can I resize the window?**
+Yes. RIGKIT keeps its window resize frame even with the title bar removed, so drag any window edge or corner to resize it. This is handy on laptops or high display scaling where the default console grid feels too tight. Window resizing works the same way inside Windows Terminal.
+
 ## Documentation
 
 - [CHANGELOG.md](CHANGELOG.md): release history and the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4.
@@ -379,7 +417,7 @@ RIGKIT/
 |       `-- tier-full.json
 |-- assets/
 |   |-- logo.png               RIGKIT block logo
-|   `-- readme/                README hero and showcase screenshots
+|   `-- readme/                hub hero and module showcase screenshots
 |-- Backups/                   git-ignored undo snapshots, backups, restore copies
 |-- Logs/                      git-ignored activity log and exported reports
 |-- CHANGELOG.md

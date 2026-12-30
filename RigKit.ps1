@@ -38,9 +38,9 @@ if (-not $script:CliMode) {
 # Window Title & Sizing
 $Host.UI.RawUI.WindowTitle = "RIGKIT v4.0.0 [Borderless]"
 
-# Borderless window (no title bar, centered, NOT fullscreen) via Windows API
-# Same proven sizing structure as AMD TOOLKIT v3.0.0: console grid 124 x 42,
-# stripped frame, centered on the work area.
+# Borderless window (no title bar, still resizable by dragging edges, centered,
+# NOT fullscreen) via Windows API. Console grid 124 x 42, title bar stripped,
+# resize frame kept, centered on the work area.
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -60,7 +60,7 @@ public class Win32 {
 
     public const int GWL_STYLE = -16;
     public const int WS_CAPTION = 0x00C00000;
-    public const int WS_THICKFRAME = 0x00400000;
+    public const int WS_THICKFRAME = 0x00040000;
     public const int SW_SHOWNORMAL = 1;
     public const uint SPI_GETWORKAREA = 0x0030;
     public const uint SWP_FRAMECHANGED = 0x0020;
@@ -93,9 +93,10 @@ try {
         $gridOk = $true
     } catch {}
 
-    # Remove title bar + resize border -> borderless floating window
+    # Remove only the title bar. Keep WS_THICKFRAME so edges and corners still
+    # resize the borderless window when display scaling makes the grid cramped.
     $style = [Win32]::GetWindowLong($hwnd, [Win32]::GWL_STYLE)
-    $newStyle = $style -band (-bnot ([Win32]::WS_CAPTION -bor [Win32]::WS_THICKFRAME))
+    $newStyle = $style -band (-bnot [Win32]::WS_CAPTION)
     [Win32]::SetWindowLong($hwnd, [Win32]::GWL_STYLE, $newStyle)
     [Win32]::ShowWindow($hwnd, [Win32]::SW_SHOWNORMAL)
 

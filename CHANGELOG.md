@@ -11,7 +11,7 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 - Hybrid GPU handling: the strongest adapter (discrete over integrated) is used for scoring on laptops with both.
 - Low-Spec warning system: preview warnings, a dedicated HAGS medium-risk warning with default-No confirmation, an extra confirmation for Tier 1 - Aggressive, and a non-reversible cache clean notice.
 - Beginner guide `[I]` with a tier comparison matrix, per-tier ON/OFF with why/pros/cons, and an action reference table.
-- New GitHub-ready README with pixel-art logo, badges, real UI hero and showcase screenshots, setup guide, scoring tables, FAQ, and documentation.
+- New GitHub-ready README with pixel-art logo, badges, a hub hero, real UI showcase screenshots for every main toolkit module, setup guide, scoring tables, FAQ, and documentation.
 - Contributing guide, security policy, and GitHub issue and pull request templates.
 - `-Detect -Json` now includes `gpu.kind`, `gpu.vramMB`, `hasDiscrete`, `bestName`, `bestKind`, `bestVramMB`, `diskType`, and `osBuild`.
 
@@ -22,6 +22,7 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 - Low-Spec tiers use `minScore` thresholds from `Config/LowSpec/tier-*.json`; legacy `when` rules remain as a fallback.
 - System disk detection reports `NVMe` separately from `SSD`, matching the scoring configuration.
 - Low-Spec preview subtitle uses plain English for consistent UI copy across all modules.
+- Borderless console keeps its resize frame, so dragging any window edge or corner resizes the UI when display scaling makes the layout cramped.
 
 ### Fixed
 
