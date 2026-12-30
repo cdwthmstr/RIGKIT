@@ -10,7 +10,7 @@ param(
 )
 
 $ToolkitRoot = $PSScriptRoot
-foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
+foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
     $modPath = Join-Path $ToolkitRoot $mod
     if (Test-Path -LiteralPath $modPath) { . $modPath }
 }
@@ -1513,6 +1513,49 @@ function Get-ActiveNetAdapter {
     return Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $_.Virtual -eq $false } | Select-Object -First 1
 }
 
+function Write-NetworkReportLine {
+    param([string]$Line)
+    $t = [string]$Line
+    $col = $wht
+    if ($t -match '^\[(PASS|OK|OPEN)\]') { $col = $grn }
+    elseif ($t -match '^\[(WARN|PLAN)\]') { $col = $yel }
+    elseif ($t -match '^\[(FAIL|ERROR)\]') { $col = $red }
+    elseif ($t -match '^\[INFO\]') { $col = $cyn }
+    elseif ($t -match '^\[CLOSED\]') { $col = $gry }
+    elseif ($t -match '^::') { $col = $pur }
+    elseif ($t -match '^---') { $col = $gry }
+    Write-Host "  $col$t$rst"
+}
+
+function Write-NetworkReport {
+    param($Report)
+    if ($null -eq $Report) {
+        Write-Host "  ${red}[FAIL]$rst No report returned."
+        return
+    }
+    $lines = @()
+    if ($Report.PSObject.Properties['Lines']) { $lines = @($Report.Lines) }
+    if ($lines.Count -gt 0) {
+        $script:LastToolkitOutput = ($lines -join [Environment]::NewLine)
+        foreach ($line in $lines) { Write-NetworkReportLine -Line ([string]$line) }
+    }
+    if ($Report.PSObject.Properties['Ok'] -and -not $Report.Ok) {
+        $err = if ($Report.PSObject.Properties['Error']) { [string]$Report.Error } else { '' }
+        if ($err) { Write-Log "NetworkTools: $err" }
+    }
+}
+
+function Set-NetworkReportOutput {
+    param($Report)
+    if ($null -eq $Report) { return }
+    if ($Report.PSObject.Properties['Lines']) {
+        $script:LastToolkitOutput = (@($Report.Lines) -join [Environment]::NewLine)
+    }
+    if ($Report.PSObject.Properties['Ok'] -and -not $Report.Ok -and $Report.Error) {
+        Write-Log "NetworkTools: $($Report.Error)"
+    }
+}
+
 function Invoke-DnsSwitcher {
     $adapter = Get-ActiveNetAdapter
     if (-not $adapter) {
@@ -1535,85 +1578,84 @@ function Invoke-DnsSwitcher {
         @{ Key = '1'; Label = 'Cloudflare DNS (1.1.1.1)'; Color = $grn; Desc = 'Fast, privacy-focused gaming/web DNS' },
         @{ Key = '2'; Label = 'Google DNS (8.8.8.8)';     Color = $cyn; Desc = 'Reliable fallback DNS (8.8.8.8 / 8.8.4.4)' },
         @{ Key = '3'; Label = 'Automatic / DHCP (Reset)'; Color = $yel; Desc = 'Use router/ISP default DNS automatically' },
-        @{ Key = 'B'; Label = 'Back to Network Menu';     Color = $gry; Desc = 'Cancel without changing DNS' }
+        @{ Key = 'B'; Label = 'Back to DNS & DHCP';       Color = $gry; Desc = 'Cancel without changing DNS' }
     )
 
     $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'dns'
+    if ($pick -eq 'BACK' -or $pick -eq 'B' -or -not $pick) { return }
+
+    $mode = ''
+    $newLabel = ''
     switch ($pick) {
-        '1' {
-            Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @('1.1.1.1','1.0.0.1') -ErrorAction SilentlyContinue
-            ipconfig.exe /flushdns | Out-Null
-            Write-Log "Switched DNS to Cloudflare (1.1.1.1) on $($adapter.Name)"
-            $script:NetDash = $null
-            Write-Host "  ${grn}[DONE]$rst DNS set to Cloudflare (1.1.1.1 / 1.0.0.1) + flushed cache."
-            Read-Host "  Press Enter to return"
-        }
-        '2' {
-            Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @('8.8.8.8','8.8.4.4') -ErrorAction SilentlyContinue
-            ipconfig.exe /flushdns | Out-Null
-            Write-Log "Switched DNS to Google (8.8.8.8) on $($adapter.Name)"
-            $script:NetDash = $null
-            Write-Host "  ${grn}[DONE]$rst DNS set to Google (8.8.8.8 / 8.8.4.4) + flushed cache."
-            Read-Host "  Press Enter to return"
-        }
-        '3' {
-            Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue
-            ipconfig.exe /flushdns | Out-Null
-            Write-Log "Reset DNS to Automatic/DHCP on $($adapter.Name)"
-            $script:NetDash = $null
-            Write-Host "  ${grn}[DONE]$rst DNS reset to Automatic / DHCP + flushed cache."
-            Read-Host "  Press Enter to return"
-        }
+        '1' { $mode = 'Cloudflare'; $newLabel = 'Cloudflare (1.1.1.1 / 1.0.0.1)' }
+        '2' { $mode = 'Google';     $newLabel = 'Google (8.8.8.8 / 8.8.4.4)' }
+        '3' { $mode = 'Automatic';  $newLabel = 'Automatic / DHCP (reset server addresses)' }
     }
+    if (-not $mode) { return }
+
+    Clear-Host
+    Show-NetBanner
+    Write-Host "  ${cyn}:: DNS SWITCHER - CONFIRM CHANGE ::$rst"
+    Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+    $curDns = (Get-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses -join ', '
+    if (-not $curDns) { $curDns = 'Automatic / DHCP' }
+    Write-Host "  ${slv}Adapter :${rst} $($adapter.Name)"
+    Write-Host "  ${slv}Current :${rst} $curDns"
+    Write-Host "  ${slv}Target  :${rst} $newLabel"
+    Write-Host "  ${gry}This changes DNS for the adapter and flushes the DNS cache. Internet stays on.$rst"
+    Write-Host ''
+    $confirm = (Read-Host "  Type YES to apply this DNS change (anything else cancels)").Trim().ToUpperInvariant()
+    if ($confirm -ne 'YES') {
+        Write-Host "  ${gry}Cancelled. DNS was not changed.$rst"
+        Write-Log "DNS switch cancelled ($mode) on $($adapter.Name)"
+        Read-Host "  Press Enter to return"
+        return
+    }
+
+    try {
+        switch ($mode) {
+            'Cloudflare' { Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @('1.1.1.1','1.0.0.1') -ErrorAction Stop }
+            'Google'     { Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ServerAddresses @('8.8.8.8','8.8.4.4') -ErrorAction Stop }
+            'Automatic'  { Set-DnsClientServerAddress -InterfaceIndex $adapter.ifIndex -ResetServerAddresses -ErrorAction Stop }
+        }
+        $flush = Invoke-NetFlushDns
+        $script:NetDash = $null
+        Write-Log "Switched DNS to $newLabel on $($adapter.Name)"
+        Write-Host "  ${grn}[DONE]$rst DNS set to $newLabel."
+        if ($flush -and $flush.Ok) { Write-Host "  ${grn}[DONE]$rst DNS resolver cache flushed." }
+        else { Write-Host "  ${yel}[WARN]$rst DNS changed, but the cache flush did not report success." }
+    } catch {
+        Write-Host "  ${red}[FAIL]$rst DNS change failed: $($_.Exception.Message)"
+        Write-Log "DNS switch failed ($mode) on $($adapter.Name): $($_.Exception.Message)"
+    }
+    Read-Host "  Press Enter to return"
 }
 
-function Show-NetworkMenu {
+# ==============================================================================
+# NETWORK SUBMENU 1: PING & TRACE
+# ==============================================================================
+function Show-NetworkPingMenu {
     while ($true) {
         $header = {
             Show-NetBanner
-            Write-Host "  ${pur}:: NETWORK & PING CENTER ::$rst   ${gry}1-Click Commands, Health Card, Speed Test + Cheatsheet$rst"
+            Write-Host "  ${cyn}:: PING & TRACE ::$rst   ${gry}Latency, batch reachability, live hops, path MTU$rst"
             Write-Host ''
         }
-
         $items = @(
-            @{ Key = '1'; Label = 'Quick Ping Test';                  Color = $grn; Desc = '[SAFE] (ping 1.1.1.1 & 8.8.8.8)' },
-            @{ Key = '2'; Label = 'Live Continuous Ping';             Color = $cyn; Desc = '[SAFE] (ping -t 1.1.1.1) Any key stops' },
-            @{ Key = '3'; Label = 'Gateway / Router Ping';            Color = $grn; Desc = '[SAFE] (ping <gateway>) LAN vs ISP' },
-            @{ Key = '4'; Label = 'Ping Custom Host / Server';        Color = $yel; Desc = '[SAFE] (ping -n 4 <host>) Smart input' },
-            @{ Key = '5'; Label = 'Quick IP Summary';                 Color = $cyn; Desc = '[SAFE] (ipconfig) IPv4 & Gateway' },
-            @{ Key = '6'; Label = 'Full IP & Adapter Info';           Color = $cyn; Desc = '[SAFE] (ipconfig /all) MAC & DNS' },
-            @{ Key = '7'; Label = 'Flush DNS Cache';                  Color = $grn; Desc = '[SAFE] (ipconfig /flushdns)' },
-            @{ Key = '8'; Label = '1-Click DNS Switcher';             Color = $pur; Desc = '[LOW RISK] Cloudflare / Google / DHCP' },
-            @{ Key = '9'; Label = 'Active TCP Ports / Dev Check';     Color = $yel; Desc = '[SAFE] Check 3000, 5173, 5432...' },
-            @{ Key = 'N'; Label = 'DNS Lookup (nslookup)';            Color = $cyn; Desc = '[SAFE] Check domain IP resolution' },
-            @{ Key = 'P'; Label = 'Test Host + Port (Dev Ping)';      Color = $cyn; Desc = '[SAFE] TCP port check (3s timeout)' },
-            @{ Key = 'T'; Label = 'Trace Route';                      Color = $yel; Desc = '[SAFE] (tracert -d 1.1.1.1) Lag hop' },
-            @{ Key = 'A'; Label = 'Flush ARP Cache';                  Color = $grn; Desc = '[SAFE] (arp -d *) Local IP-MAC cache' },
-            @{ Key = 'D'; Label = 'Restart Network Adapter';          Color = $yel; Desc = '[BRIEFLY OFFLINE] Soft Wi-Fi/LAN reset' },
-            @{ Key = 'R'; Label = 'Reset Winsock & Renew IP';         Color = $red; Desc = '[DEEP RESET] netsh winsock + renew' },
-            @{ Key = 'C'; Label = 'Open Network Cheatsheet';          Color = $pur; Desc = '[SAFE] Full command reference list' },
-            @{ Key = 'H'; Label = 'Network Health Card';              Color = $grn; Desc = '[SAFE] PASS/FAIL gateway+DNS+TCP+link' },
-            @{ Key = 'W'; Label = 'Wi-Fi Link Quality';               Color = $cyn; Desc = '[SAFE] Signal %, band, channel, rates' },
-            @{ Key = 'I'; Label = 'Internet Speed Test';              Color = $cyn; Desc = '[SAFE] Cloudflare download Mbps' },
-            @{ Key = 'O'; Label = 'Proxy Configuration';              Color = $cyn; Desc = '[SAFE] WinHTTP + user proxy check' },
-            @{ Key = 'S'; Label = 'Network Deep Snapshot';            Color = $cyn; Desc = '[SAFE] WLAN/routes/ARP/proxy dump' },
-            @{ Key = 'Z'; Label = 'DNS Benchmark (5 servers)';        Color = $cyn; Desc = '[SAFE] Avg reply ms: Cloudflare, Google, Quad9...' },
-            @{ Key = 'V'; Label = 'Bounded Port Scanner';             Color = $cyn; Desc = '[SAFE] Scan common ports (max 24, 0.5s each)' },
-            @{ Key = 'B'; Label = 'Back to Hub';                      Color = $gry; Desc = 'Return to RIGKIT main menu' }
+            @{ Key = '1'; Label = 'Quick Ping Test';            Color = $grn; Desc = '[SAFE] (ping 1.1.1.1 & 8.8.8.8)' },
+            @{ Key = '2'; Label = 'Live Continuous Ping';       Color = $cyn; Desc = '[SAFE] (ping -t 1.1.1.1) Any key stops' },
+            @{ Key = '3'; Label = 'Gateway / Router Ping';      Color = $grn; Desc = '[SAFE] (ping <gateway>) LAN vs ISP' },
+            @{ Key = '4'; Label = 'Ping Custom Host / Server';  Color = $yel; Desc = '[SAFE] (ping -n 4 <host>) Smart input' },
+            @{ Key = '5'; Label = 'Batch Ping (CIDR / List)';   Color = $cyn; Desc = '[SAFE] CIDR, ranges, host list (max 512, bounded)' },
+            @{ Key = '6'; Label = 'Live Traceroute (TTL Hops)'; Color = $yel; Desc = '[SAFE] Streams each hop live (max 30)' },
+            @{ Key = '7'; Label = 'MTU Discovery (DF Ping)';    Color = $cyn; Desc = '[SAFE] Binary-search path MTU (IPv4/ICMP)' },
+            @{ Key = 'B'; Label = 'Back to Network Center';     Color = $gry; Desc = 'Return to network workbenches' }
         )
 
-        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net'
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net-ping'
         switch ($opt) {
             'BACK' { return }
             'B' { return }
-            'C' { Show-NetworkCheatsheet }
-            'H' { $script:LastToolkitOutput = Show-NetworkHealthCard; Read-Host "  Press Enter to return" }
-            'W' { $script:LastToolkitOutput = Show-WifiLinkSummary; Read-Host "  Press Enter to return" }
-            'I' { $script:LastToolkitOutput = Show-DownloadSpeedTest; Read-Host "  Press Enter to return" }
-            'O' { $script:LastToolkitOutput = Show-ProxySummary; Read-Host "  Press Enter to return" }
-            'S' { $script:LastToolkitOutput = Show-NetworkDeepSnapshot; Read-Host "  Press Enter to return" }
-            'Z' { $script:LastToolkitOutput = Show-DnsBenchmarkSummary; Read-Host "  Press Enter to return" }
-            'V' { $script:LastToolkitOutput = Show-PortScanner; Read-Host "  Press Enter to return" }
             '1' {
                 Clear-Host
                 Show-NetBanner
@@ -1621,9 +1663,9 @@ function Show-NetworkMenu {
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
                 foreach ($target in @('1.1.1.1','8.8.8.8')) {
                     Write-Host "  ${yel}Pinging $target (4 packets)...$rst"
-                    $res = Test-Connection -ComputerName $target -Count 4 -ErrorAction SilentlyContinue
-                    if ($res) {
-                        $times = $res | ForEach-Object { $_.ResponseTime }
+                    $res = @(Test-Connection -ComputerName $target -Count 4 -ErrorAction SilentlyContinue)
+                    if ($res.Count -gt 0) {
+                        $times = @($res | ForEach-Object { $_.ResponseTime })
                         $avg = [Math]::Round(($times | Measure-Object -Average).Average, 1)
                         $max = ($times | Measure-Object -Maximum).Maximum
                         $min = ($times | Measure-Object -Minimum).Minimum
@@ -1661,21 +1703,25 @@ function Show-NetworkMenu {
                     }
                     Start-Sleep -Milliseconds 1000
                 }
+                Write-Log "Ran Live Continuous Ping (1.1.1.1)"
             }
             '3' {
                 Clear-Host
                 Show-NetBanner
                 Write-Host "  ${cyn}:: GATEWAY / ROUTER PING ::$rst"
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                $gw = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop
+                $gwInfo = Get-NetDefaultGatewayInfo
+                $gw = if ($gwInfo) { [string]$gwInfo.NextHop } else { '' }
                 if (-not $gw) {
                     Write-Host "  ${red}[ERROR]$rst Could not detect Default Gateway."
                 } else {
                     Write-Host "  ${yel}Detected Router Gateway: $gw$rst"
                     Write-Host ''
-                    ping.exe -n 4 $gw
+                    & ping.exe -n 4 $gw
                     Write-Host ''
                     Write-Host "  ${gry}Tip: High ping/loss here = Wi-Fi/LAN/router issue. Low ping here = ISP/server issue.$rst"
+                    Write-Host "  ${gry}Need the router login page? Use Network Center -> Adapters & Routing -> Open Gateway Admin Page.$rst"
+                    Write-Log "Pinged default gateway $gw"
                 }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
@@ -1686,54 +1732,21 @@ function Show-NetworkMenu {
                 Write-Host "  ${cyn}:: PING CUSTOM HOST / SERVER ::$rst"
                 Write-Host "  ${gry}Instruction: Type an IP or domain ONLY (no need to type 'ping'). Example: 192.168.100.1 or google.com$rst"
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                $hostIn = (Read-Host "  Target host").Trim()
+                $hostIn = (Read-Host "  Target host (blank cancels)").Trim()
                 $hostIn = $hostIn -replace '^ping\s+', ''
                 $hostIn = $hostIn -replace '^-n\s+\d+\s+', ''
                 if ($hostIn -ne '') {
-                    Write-Host ''
-                    Write-Host "  ${yel}Running: ping -n 4 $hostIn$rst"
-                    ping.exe -n 4 $hostIn
-                }
-                Write-Host ''
-                Read-Host "  Press Enter to return"
-            }
-            'N' {
-                Clear-Host
-                Show-NetBanner
-                Write-Host "  ${cyn}:: DNS LOOKUP (nslookup) ::$rst"
-                Write-Host "  ${gry}Instruction: Type a domain ONLY (no need to type 'nslookup'). Example: google.com or github.com$rst"
-                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                $domIn = (Read-Host "  Target domain").Trim()
-                $domIn = $domIn -replace '^nslookup\s+', ''
-                if ($domIn -ne '') {
-                    Write-Host ''
-                    Write-Host "  ${yel}Running: nslookup $domIn$rst"
-                    nslookup.exe $domIn
-                }
-                Write-Host ''
-                Read-Host "  Press Enter to return"
-            }
-            'P' {
-                Clear-Host
-                Show-NetBanner
-                Write-Host "  ${cyn}:: TEST HOST + PORT (TCP check, 3s timeout) ::$rst"
-                Write-Host "  ${gry}Instruction: Check if a server/service port is open. Example Host: localhost  |  Port: 5432$rst"
-                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                $tHost = (Read-Host "  Host or IP (default: localhost)").Trim()
-                if ($tHost -eq '') { $tHost = 'localhost' }
-                $tPort = (Read-Host "  Port number (e.g. 3000, 5173, 5432, 443)").Trim()
-                if ($tPort -match '^\d+$') {
-                    Write-Host ''
-                    Write-Host "  ${yel}Checking $tHost`:$tPort (max 3 seconds)...$rst"
-                    $tIp = $null
                     try {
-                        $tIp = ([System.Net.Dns]::GetHostAddresses($tHost) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).IPAddressToString
-                    } catch {}
-                    $open = Test-TcpPortOpen -ComputerName $tHost -Port ([int]$tPort) -TimeoutMs 3000
-                    $st = if ($open) { "${grn}OPEN / REACHABLE$rst" } else { "${red}CLOSED / BLOCKED / TIMEOUT$rst" }
-                    Write-Host "    Result: $st  (${gry}RemoteAddress: $tIp$rst)"
+                        $cleanHost = ConvertTo-NetCleanHost -Value $hostIn
+                        Write-Host ''
+                        Write-Host "  ${yel}Running: ping -n 4 $cleanHost$rst"
+                        & ping.exe -n 4 $cleanHost
+                        Write-Log "Pinged custom host $cleanHost"
+                    } catch {
+                        Write-Host "  ${red}[INVALID]$rst $($_.Exception.Message)"
+                    }
                 } else {
-                    Write-Host "  ${red}[INVALID]$rst Please enter a numeric port."
+                    Write-Host "  ${gry}Cancelled.$rst"
                 }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
@@ -1741,19 +1754,48 @@ function Show-NetworkMenu {
             '5' {
                 Clear-Host
                 Show-NetBanner
-                Write-Host "  ${cyn}:: QUICK IP SUMMARY (ipconfig) ::$rst"
+                Write-Host "  ${cyn}:: BATCH PING (CIDR / RANGE / LIST) ::$rst"
+                Write-Host "  ${gry}Examples: 192.168.100.0/28 | 192.168.100.1-20 | 192.168.100.1, 1.1.1.1, google.com$rst"
+                Write-Host "  ${gry}Limit: 512 targets, 1000 ms timeout, sent in bounded async batches.$rst"
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                ipconfig.exe
+                $batchIn = (Read-Host "  Targets (blank cancels)").Trim()
+                Write-Host ''
+                if ($batchIn -eq '') {
+                    Write-Host "  ${gry}Cancelled.$rst"
+                } else {
+                    $report = Invoke-NetBatchPing -InputText $batchIn -TimeoutMs 1000 -MaxTargets 512
+                    Write-NetworkReport -Report $report
+                    if ($report.Ok) {
+                        Write-Log "Ran batch ping ($($report.Total) target(s), reachable $($report.Reachable))"
+                    } else {
+                        Write-Log "Batch ping failed: $($report.Error)"
+                    }
+                }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
             }
             '6' {
                 Clear-Host
                 Show-NetBanner
-                Write-Host "  ${cyn}:: FULL IP & ADAPTER INFO (ipconfig /all) ::$rst"
+                Write-Host "  ${cyn}:: LIVE TRACEROUTE (TTL PROBES, STREAMS EACH HOP) ::$rst"
+                Write-Host "  ${gry}Routers may drop probes silently; * lines are normal. Use a hostname or IP address.$rst"
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                ipconfig.exe /all | Select-String -Pattern "adapter|IPv4 Address|Default Gateway|DNS Servers|Physical Address|DHCP Enabled" | ForEach-Object {
-                    Write-Host "  $($_.Line)"
+                $traceIn = (Read-Host "  Target host [default: 1.1.1.1]").Trim()
+                if ($traceIn -eq '') { $traceIn = [string](Get-NetToolConfigDefault -Name 'dnsTarget' -Default '1.1.1.1') }
+                $hopsIn = (Read-Host "  Max hops 1-30 [default: 15]").Trim()
+                $maxHops = 15
+                if ($hopsIn -ne '') {
+                    if ($hopsIn -match '^\d{1,2}$' -and [int]$hopsIn -ge 1 -and [int]$hopsIn -le 30) { $maxHops = [int]$hopsIn }
+                    else { Write-Host "  ${red}[INVALID]$rst Max hops must be 1-30. Using default 15." }
+                }
+                Write-Host ''
+                Write-Host "  ${yel}Tracing $traceIn (max $maxHops hops, 1000 ms per probe)...$rst"
+                Write-Host ''
+                $streamer = { param($line) Write-NetworkReportLine -Line ([string]$line) }
+                $tr = Invoke-NetLiveTraceroute -Target $traceIn -MaxHops $maxHops -TimeoutMs 1000 -OnHop $streamer
+                Set-NetworkReportOutput -Report $tr
+                if ($tr.Ok) {
+                    Write-Log "Ran live traceroute to $($tr.Target) (hops $($tr.Hops), reached=$($tr.Reached))"
                 }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
@@ -1761,21 +1803,73 @@ function Show-NetworkMenu {
             '7' {
                 Clear-Host
                 Show-NetBanner
-                Write-Host "  ${cyn}Running: ipconfig /flushdns$rst"
+                Write-Host "  ${cyn}:: PATH MTU DISCOVERY (IPv4 DF PING) ::$rst"
+                Write-Host "  ${gry}Probes with 'Do Not Fragment' to find the largest packet that crosses the path.$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $mtuTarget = (Read-Host "  Target host [default: 1.1.1.1]").Trim()
+                if ($mtuTarget -eq '') { $mtuTarget = [string](Get-NetToolConfigDefault -Name 'dnsTarget' -Default '1.1.1.1') }
+                $maxIn = (Read-Host "  Max MTU 576-9000 [default: 1500]").Trim()
+                $minIn = (Read-Host "  Min MTU 576-9000 [default: 1200]").Trim()
+                $maxMtu = 1500
+                $minMtu = 1200
+                $validMtu = $true
+                if ($maxIn -ne '') {
+                    if ($maxIn -match '^\d{3,4}$' -and [int]$maxIn -ge 576 -and [int]$maxIn -le 9000) { $maxMtu = [int]$maxIn }
+                    else { $validMtu = $false; Write-Host "  ${red}[INVALID]$rst Max MTU must be 576-9000." }
+                }
+                if ($minIn -ne '') {
+                    if ($minIn -match '^\d{3,4}$' -and [int]$minIn -ge 576 -and [int]$minIn -le 9000) { $minMtu = [int]$minIn }
+                    else { $validMtu = $false; Write-Host "  ${red}[INVALID]$rst Min MTU must be 576-9000." }
+                }
                 Write-Host ''
-                ipconfig.exe /flushdns
-                Write-Log "Flushed DNS cache"
+                if ($validMtu) {
+                    $mtuReport = Test-NetMtu -Target $mtuTarget -MaxMtu $maxMtu -MinMtu $minMtu -TimeoutMs 1200
+                    Write-NetworkReport -Report $mtuReport
+                    if ($mtuReport.Ok) {
+                        Write-Log "Path MTU to $($mtuReport.Target): $($mtuReport.Mtu) bytes (payload $($mtuReport.Payload))"
+                    } else {
+                        Write-Log "Path MTU probe to $mtuTarget failed: $($mtuReport.Error)"
+                    }
+                } else {
+                    Write-Host "  ${gry}No probe run. Fix the MTU range and try again.$rst"
+                }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
             }
-            '8' { Invoke-DnsSwitcher }
-            '9' {
+        }
+    }
+}
+
+# ==============================================================================
+# NETWORK SUBMENU 2: PORTS & HTTP
+# ==============================================================================
+function Show-NetworkPortsMenu {
+    while ($true) {
+        $header = {
+            Show-NetBanner
+            Write-Host "  ${cyn}:: PORTS & HTTP ::$rst   ${gry}TCP reachability, active listeners, HTTP/HTTPS response$rst"
+            Write-Host ''
+        }
+        $items = @(
+            @{ Key = '1'; Label = 'Active TCP Ports / Dev Check';   Color = $yel; Desc = '[SAFE] Local listening ports (3000, 5173, 5432...)' },
+            @{ Key = '2'; Label = 'Test Host + Port (Dev Ping)';    Color = $cyn; Desc = '[SAFE] Single TCP port check (3s timeout)' },
+            @{ Key = '3'; Label = 'Batch TCP Port Probe';           Color = $grn; Desc = '[SAFE] Ports/ranges on one host (max 64, bounded)' },
+            @{ Key = '4'; Label = 'Bounded Port Scanner';           Color = $cyn; Desc = '[SAFE] Scan common ports (max 24, 0.5s each)' },
+            @{ Key = '5'; Label = 'HTTP / HTTPS Probe';             Color = $grn; Desc = '[SAFE] Status, redirect, server, remote IP (no body)' },
+            @{ Key = 'B'; Label = 'Back to Network Center';         Color = $gry; Desc = 'Return to network workbenches' }
+        )
+
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net-ports'
+        switch ($opt) {
+            'BACK' { return }
+            'B' { return }
+            '1' {
                 Clear-Host
                 Show-NetBanner
                 Write-Host "  ${cyn}:: LISTENING TCP PORTS (Dev Check: 3000, 5173, 5432, etc.) ::$rst"
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                $ports = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Sort-Object LocalPort -Unique | Select-Object -First 25
-                if ($ports) {
+                $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Sort-Object LocalPort -Unique | Select-Object -First 25)
+                if ($ports.Count -gt 0) {
                     foreach ($pt in $ports) {
                         $proc = (Get-Process -Id $pt.OwningProcess -ErrorAction SilentlyContinue).ProcessName
                         $hl = if ($pt.LocalPort -in 3000,5173,5432,8080,8000) { $yel } else { $wht }
@@ -1787,62 +1881,519 @@ function Show-NetworkMenu {
                 Write-Host ''
                 Read-Host "  Press Enter to return"
             }
-            'T' {
+            '2' {
                 Clear-Host
                 Show-NetBanner
-                Write-Host "  ${cyn}:: TRACEROUTE (tracert -d -h 15 1.1.1.1) ::$rst"
+                Write-Host "  ${cyn}:: TEST HOST + PORT (TCP check, 3s timeout) ::$rst"
+                Write-Host "  ${gry}Instruction: Check if a server/service port is open. Example Host: localhost  |  Port: 5432$rst"
                 Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
-                tracert.exe -d -h 15 1.1.1.1
+                $tHost = (Read-Host "  Host or IP (default: localhost)").Trim()
+                if ($tHost -eq '') { $tHost = 'localhost' }
+                $tPort = (Read-Host "  Port number (e.g. 3000, 5173, 5432, 443)").Trim()
+                Write-Host ''
+                if ($tPort -match '^\d{1,5}$' -and [int]$tPort -ge 1 -and [int]$tPort -le 65535) {
+                    try {
+                        $tClean = ConvertTo-NetCleanHost -Value $tHost
+                        Write-Host "  ${yel}Checking $tClean`:$tPort (max 3 seconds)...$rst"
+                        $tIp = ''
+                        try {
+                            $tIp = ([System.Net.Dns]::GetHostAddresses($tClean) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).IPAddressToString
+                            if (-not $tIp) { $tIp = ([System.Net.Dns]::GetHostAddresses($tClean) | Select-Object -First 1).IPAddressToString }
+                        } catch {}
+                        $open = Test-TcpPortOpen -ComputerName $tClean -Port ([int]$tPort) -TimeoutMs 3000
+                        $st = if ($open) { "${grn}OPEN / REACHABLE$rst" } else { "${red}CLOSED / BLOCKED / TIMEOUT$rst" }
+                        Write-Host "    Result: $st  (${gry}RemoteAddress: $tIp$rst)"
+                        Write-Log "TCP port check $tClean`:$tPort -> $(if ($open) { 'OPEN' } else { 'CLOSED/BLOCKED' })"
+                    } catch {
+                        Write-Host "  ${red}[INVALID]$rst $($_.Exception.Message)"
+                    }
+                } else {
+                    Write-Host "  ${red}[INVALID]$rst Please enter a numeric port between 1 and 65535."
+                }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
             }
-            'A' {
+            '3' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: BATCH TCP PORT PROBE ::$rst"
+                Write-Host "  ${gry}Example ports: 80,443,3000,5173,5432,8000-8010  (max 64 ports, 800 ms each)$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $bHost = (Read-Host "  Host or IP (default: localhost)").Trim()
+                if ($bHost -eq '') { $bHost = 'localhost' }
+                $bPorts = (Read-Host "  Ports [default: 80,443,3000,5173,5432,8000,8080,8443]").Trim()
+                if ($bPorts -eq '') { $bPorts = '80,443,3000,5173,5432,8000,8080,8443' }
+                Write-Host ''
+                $probe = Invoke-NetBatchTcpProbe -Target $bHost -PortsText $bPorts -TimeoutMs 800 -MaxPorts 64
+                Write-NetworkReport -Report $probe
+                if ($probe.Ok) {
+                    Write-Log "Ran batch TCP probe on $($probe.Target) ($($probe.Total) port(s), open $($probe.OpenCount))"
+                } else {
+                    Write-Log "Batch TCP probe on $bHost failed: $($probe.Error)"
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '4' {
+                Clear-Host
+                Show-NetBanner
+                $script:LastToolkitOutput = Show-PortScanner
+                Read-Host "  Press Enter to return"
+            }
+            '5' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: HTTP / HTTPS PROBE ::$rst"
+                Write-Host "  ${gry}Examples: https://example.com | example.com | http://192.168.100.1$rst"
+                Write-Host "  ${gry}No scheme = HTTPS first, then HTTP fallback. Redirects shown, not followed. No body downloaded.$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $httpIn = (Read-Host "  URL or host (blank cancels)").Trim()
+                Write-Host ''
+                if ($httpIn -eq '') {
+                    Write-Host "  ${gry}Cancelled.$rst"
+                } else {
+                    Write-Host "  ${yel}Probing $httpIn (8000 ms timeout per scheme)...$rst"
+                    Write-Host ''
+                    $httpReport = Invoke-NetHttpProbe -Target $httpIn -TimeoutMs 8000
+                    Write-NetworkReport -Report $httpReport
+                    if ($httpReport.Ok) {
+                        Write-Log "Ran HTTP/HTTPS probe on $($httpReport.Target) (responses: $($httpReport.Reachable)/$($httpReport.Urls.Count))"
+                    } else {
+                        Write-Log "HTTP/HTTPS probe on $httpIn failed: $($httpReport.Error)"
+                    }
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+        }
+    }
+}
+
+# ==============================================================================
+# NETWORK SUBMENU 3: DNS & DHCP
+# ==============================================================================
+function Show-NetworkDnsMenu {
+    while ($true) {
+        $header = {
+            Show-NetBanner
+            Write-Host "  ${cyn}:: DNS & DHCP ::$rst   ${gry}Lookups, benchmark, resolver check, switcher, DHCP lease$rst"
+            Write-Host ''
+        }
+        $items = @(
+            @{ Key = '1'; Label = 'DNS Lookup (Forward / Reverse)'; Color = $cyn; Desc = '[SAFE] A/AAAA/MX/TXT/PTR + custom DNS server' },
+            @{ Key = '2'; Label = 'DNS Benchmark (5 servers)';      Color = $cyn; Desc = '[SAFE] Avg reply ms: Cloudflare, Google, Quad9...' },
+            @{ Key = '3'; Label = 'DNS Leak / Resolver Check';      Color = $grn; Desc = '[SAFE] Read-only: configured DNS vs resolver egress' },
+            @{ Key = '4'; Label = 'Flush DNS Cache';                Color = $grn; Desc = '[SAFE] (ipconfig /flushdns)' },
+            @{ Key = '5'; Label = '1-Click DNS Switcher';           Color = $pur; Desc = '[LOW RISK] Cloudflare / Google / DHCP, asks YES' },
+            @{ Key = '6'; Label = 'DHCP Lease Preview';             Color = $cyn; Desc = '[SAFE] Current IPv4, gateway, DHCP state' },
+            @{ Key = '7'; Label = 'DHCP Release / Renew';           Color = $red; Desc = '[BRIEFLY OFFLINE] Dry-run preview, then type YES' },
+            @{ Key = 'B'; Label = 'Back to Network Center';         Color = $gry; Desc = 'Return to network workbenches' }
+        )
+
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net-dns'
+        switch ($opt) {
+            'BACK' { return }
+            'B' { return }
+            '1' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: DNS LOOKUP (FORWARD / REVERSE + CUSTOM SERVER) ::$rst"
+                Write-Host "  ${gry}Examples: google.com (A) | 8.8.8.8 (Auto -> PTR) | google.com MX | 1.1.1.1 server$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $dnsName = (Read-Host "  Domain or IP (blank cancels)").Trim()
+                if ($dnsName -eq '') {
+                    Write-Host "  ${gry}Cancelled.$rst"
+                    Read-Host "  Press Enter to return"
+                    break
+                }
+                $dnsType = (Read-Host "  Record type Auto/A/AAAA/CNAME/MX/NS/PTR/TXT/SOA [Auto]").Trim()
+                if ($dnsType -eq '') { $dnsType = 'Auto' }
+                $dnsServer = (Read-Host "  DNS server IP/host [blank = system resolver, e.g. 1.1.1.1]").Trim()
+                Write-Host ''
+                $dnsReport = Resolve-NetDnsQuery -Name $dnsName -Type $dnsType -Server $dnsServer
+                Write-NetworkReport -Report $dnsReport
+                if ($dnsReport.Ok) {
+                    Write-Log "DNS query: $($dnsReport.Name) $($dnsReport.Type) via $($dnsReport.Server)"
+                } else {
+                    Write-Log "DNS query failed: $($dnsReport.Error)"
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '2' {
+                Clear-Host
+                Show-NetBanner
+                $script:LastToolkitOutput = Show-DnsBenchmarkSummary
+                Read-Host "  Press Enter to return"
+            }
+            '3' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${gry}Querying configured DNS servers and resolver egress (read-only, may take a few seconds)...$rst"
+                Write-Host ''
+                $leakReport = Get-NetDnsLeakReport
+                Write-NetworkReport -Report $leakReport
+                if ($leakReport.Ok) {
+                    Write-Log "Ran DNS leak/resolver check: $($leakReport.Summary)"
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '4' {
+                Clear-Host
+                Show-NetBanner
+                $flushReport = Invoke-NetFlushDns
+                Write-NetworkReport -Report $flushReport
+                if ($flushReport.Ok) { Write-Log "Flushed DNS cache" }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '5' { Invoke-DnsSwitcher }
+            '6' {
+                Clear-Host
+                Show-NetBanner
+                $dhcpPreview = Get-NetDhcpPreview
+                Write-NetworkReport -Report $dhcpPreview
+                Write-Log "Viewed DHCP lease preview"
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '7' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: DHCP RELEASE / RENEW ::$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $dhcpPreview = Get-NetDhcpPreview
+                Write-NetworkReport -Report $dhcpPreview
+                Write-Host ''
+                Write-Host "  ${slv}Choose mode:${rst} [1] Release + Renew (recommended)  [2] Renew only  [3] Release only"
+                $modePick = (Read-Host "  Mode [1/2/3, blank cancels]").Trim()
+                $mode = ''
+                switch ($modePick) {
+                    '1' { $mode = 'Both' }
+                    '2' { $mode = 'Renew' }
+                    '3' { $mode = 'Release' }
+                }
+                Write-Host ''
+                if (-not $mode) {
+                    Write-Host "  ${gry}Cancelled. Nothing was changed.$rst"
+                    Write-Log "DHCP release/renew cancelled before dry run"
+                } else {
+                    $dry = Invoke-NetDhcpLease -Mode $mode -DryRun
+                    Write-NetworkReport -Report $dry
+                    if ($mode -eq 'Release') {
+                        Write-Host "  ${red}[WARN]$rst Release only leaves DHCP adapters without IPv4 until Renew or a reboot.$rst"
+                    }
+                    Write-Host ''
+                    $confirm = (Read-Host "  Type YES to execute DHCP $mode (anything else cancels)").Trim().ToUpperInvariant()
+                    if ($confirm -ne 'YES') {
+                        Write-Host "  ${gry}Cancelled. Nothing was changed (dry run only).$rst"
+                        Write-Log "DHCP $mode cancelled after dry run"
+                    } else {
+                        $script:NetDash = $null
+                        $leaseReport = Invoke-NetDhcpLease -Mode $mode
+                        Write-NetworkReport -Report $leaseReport
+                        Write-Log "DHCP $mode result: $(if ($leaseReport.Ok) { 'OK' } else { 'FAILED' })"
+                    }
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+        }
+    }
+}
+
+# ==============================================================================
+# NETWORK SUBMENU 4: ADAPTERS & ROUTING
+# ==============================================================================
+function Show-NetworkAdaptersMenu {
+    while ($true) {
+        $header = {
+            Show-NetBanner
+            Write-Host "  ${cyn}:: ADAPTERS & ROUTING ::$rst   ${gry}IP info, ARP/routes, adapter restart, gateway admin, deep reset$rst"
+            Write-Host ''
+        }
+        $items = @(
+            @{ Key = '1'; Label = 'Quick IP Summary';               Color = $cyn; Desc = '[SAFE] (ipconfig) IPv4 & Gateway' },
+            @{ Key = '2'; Label = 'Full IP & Adapter Info';         Color = $cyn; Desc = '[SAFE] (ipconfig /all) MAC & DNS' },
+            @{ Key = '3'; Label = 'ARP / Routing View';             Color = $grn; Desc = '[SAFE] Neighbor cache + IPv4 routes (read-only)' },
+            @{ Key = '4'; Label = 'Flush ARP Cache';                Color = $grn; Desc = '[SAFE] (arp -d *) Local IP-MAC cache' },
+            @{ Key = '5'; Label = 'Restart Network Adapter';        Color = $yel; Desc = '[BRIEFLY OFFLINE] Soft reset, asks YES' },
+            @{ Key = '6'; Label = 'Open Gateway Admin Page';        Color = $cyn; Desc = '[SAFE] Validated router URL, asks Y/N' },
+            @{ Key = '7'; Label = 'Deep Network Reset';             Color = $red; Desc = '[DEEP RESET] Winsock + DHCP, asks YES' },
+            @{ Key = 'B'; Label = 'Back to Network Center';         Color = $gry; Desc = 'Return to network workbenches' }
+        )
+
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net-adapters'
+        switch ($opt) {
+            'BACK' { return }
+            'B' { return }
+            '1' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: QUICK IP SUMMARY (ipconfig) ::$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                & ipconfig.exe
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '2' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: FULL IP & ADAPTER INFO (ipconfig /all) ::$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                & ipconfig.exe /all | Select-String -Pattern "adapter|IPv4 Address|Default Gateway|DNS Servers|Physical Address|DHCP Enabled" | ForEach-Object {
+                    Write-Host "  $($_.Line)"
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '3' {
+                Clear-Host
+                Show-NetBanner
+                $arpView = Get-NetArpRouteView
+                Write-NetworkReport -Report $arpView
+                if ($arpView.Ok) { Write-Log "Viewed ARP/neighbor table and IPv4 routes" }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '4' {
                 Clear-Host
                 Show-NetBanner
                 Write-Host "  ${cyn}Running: arp -d *$rst"
                 Write-Host ''
-                arp.exe -d *
+                & arp.exe -d *
                 Write-Host "  ${grn}[DONE]$rst Local ARP cache cleared (will rebuild automatically)."
                 Write-Log "Cleared ARP cache (arp -d *)"
                 Write-Host ''
                 Read-Host "  Press Enter to return"
             }
-            'D' {
+            '5' {
                 Clear-Host
                 Show-NetBanner
+                Write-Host "  ${cyn}:: RESTART NETWORK ADAPTER ::$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
                 $adapter = Get-ActiveNetAdapter
                 if (-not $adapter) {
                     Write-Host "  ${red}[ERROR]$rst No active physical adapter found."
                 } else {
-                    Write-Host "  ${yel}Restarting adapter: $($adapter.Name) (internet will pause ~3-5 sec)...$rst"
-                    Restart-NetAdapter -Name $adapter.Name -ErrorAction SilentlyContinue
-                    $script:NetDash = $null
-                    Write-Log "Restarted network adapter: $($adapter.Name)"
-                    Write-Host "  ${grn}[DONE]$rst Adapter restarted."
+                    Write-Host "  ${slv}Adapter :${rst} $($adapter.Name) ($($adapter.InterfaceDescription))"
+                    Write-Host "  ${yel}Warning: Restarting pauses internet for a few seconds and may drop active connections.$rst"
+                    Write-Host ''
+                    $confirm = (Read-Host "  Type YES to restart this adapter (anything else cancels)").Trim().ToUpperInvariant()
+                    if ($confirm -eq 'YES') {
+                        try {
+                            Restart-NetAdapter -Name $adapter.Name -ErrorAction Stop
+                            $script:NetDash = $null
+                            Write-Log "Restarted network adapter: $($adapter.Name)"
+                            Write-Host "  ${grn}[DONE]$rst Adapter restart requested. Give it a few seconds to reconnect."
+                        } catch {
+                            Write-Host "  ${red}[FAIL]$rst Could not restart adapter: $($_.Exception.Message)"
+                            Write-Log "Adapter restart failed ($($adapter.Name)): $($_.Exception.Message)"
+                        }
+                    } else {
+                        Write-Host "  ${gry}Cancelled. Adapter was not restarted.$rst"
+                        Write-Log "Adapter restart cancelled ($($adapter.Name))"
+                    }
                 }
                 Write-Host ''
                 Read-Host "  Press Enter to return"
             }
-            'R' {
+            '6' {
                 Clear-Host
                 Show-NetBanner
-                Write-Host "  ${red}:: DEEP NETWORK RESET (netsh winsock reset + release/renew) ::$rst"
-                Write-Host "  ${gry}Warning: Disconnects internet briefly. Use only when connection is stuck/bugged.$rst"
-                Write-Host ''
-                $cf = (Read-Host "  Proceed? [Y/N]").Trim().ToUpper()
-                if ($cf -eq 'Y') {
-                    netsh.exe winsock reset
-                    ipconfig.exe /release
-                    ipconfig.exe /renew
-                    $script:NetDash = $null
-                    Write-Log "Executed deep network reset (Winsock + IP renew)"
-                    Write-Host ''
-                    Write-Host "  ${grn}[DONE]$rst Restart your PC if network issues persist."
+                Write-Host "  ${cyn}:: OPEN GATEWAY ADMIN PAGE ::$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $gwInfo = Get-NetDefaultGatewayInfo
+                $defaultGw = if ($gwInfo) { [string]$gwInfo.NextHop } else { '' }
+                if ($defaultGw) {
+                    Write-Host "  ${slv}Detected :${rst} $defaultGw ($($gwInfo.InterfaceAlias))"
                 } else {
-                    Write-Host "  ${gry}Cancelled.$rst"
+                    Write-Host "  ${yel}[INFO]$rst No default IPv4 gateway detected. You can still type a gateway IP."
                 }
+                $gwIn = (Read-Host "  Gateway IPv4 [default: $(if ($defaultGw) { $defaultGw } else { 'none' })]").Trim()
+                if ($gwIn -eq '') { $gwIn = $defaultGw }
+                Write-Host ''
+                if (-not $gwIn) {
+                    Write-Host "  ${red}[ERROR]$rst No gateway address to open."
+                } else {
+                    try {
+                        $url = Get-NetGatewayAdminUrl -Gateway $gwIn
+                        Write-Host "  ${slv}URL:${rst} $url"
+                        $openAns = (Read-Host "  Open this page in your default browser? [Y/N]").Trim().ToUpperInvariant()
+                        if ($openAns -eq 'Y' -or $openAns -eq 'YES') {
+                            $gwReport = Open-NetGatewayAdminPage -Gateway $gwIn
+                            Write-NetworkReport -Report $gwReport
+                            if ($gwReport.Ok) { Write-Log "Opened gateway admin page: $($gwReport.Url)" }
+                        } else {
+                            Write-Host "  ${gry}Cancelled. No browser opened.$rst"
+                        }
+                    } catch {
+                        Write-Host "  ${red}[INVALID]$rst $($_.Exception.Message)"
+                    }
+                }
+                Write-Host ''
                 Read-Host "  Press Enter to return"
             }
+            '7' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${red}:: DEEP NETWORK RESET (Winsock + DHCP release/renew) ::$rst"
+                Write-Host "  ${gry}Warning: Disconnects internet briefly. Use only when the connection is stuck or bugged.$rst"
+                Write-Host "  ${gry}Steps: netsh winsock reset, then ipconfig /release + /renew. Restart PC if issues persist.$rst"
+                Write-Host ''
+                $confirm = (Read-Host "  Type YES to run the deep reset (anything else cancels)").Trim().ToUpperInvariant()
+                if ($confirm -ne 'YES') {
+                    Write-Host "  ${gry}Cancelled. Nothing was changed.$rst"
+                    Write-Log "Deep network reset cancelled"
+                } else {
+                    try {
+                        $out = (& netsh.exe winsock reset 2>&1 | Out-String).Trim()
+                        $code = $LASTEXITCODE
+                        if ($code -eq 0) {
+                            Write-Host "  ${grn}[OK]$rst Winsock catalog reset requested."
+                        } else {
+                            Write-Host "  ${red}[FAIL]$rst netsh winsock reset exited with code $code."
+                            if ($out) { Write-Host "  ${gry}$($out -replace '\s+', ' ')$rst" }
+                        }
+                        Write-Log "Deep network reset: netsh winsock reset exit=$code"
+                        $leaseReport = Invoke-NetDhcpLease -Mode Both
+                        Write-NetworkReport -Report $leaseReport
+                        Write-Log "Deep network reset: DHCP release/renew $(if ($leaseReport.Ok) { 'OK' } else { 'FAILED' })"
+                        $script:NetDash = $null
+                        Write-Host ''
+                        Write-Host "  ${grn}[DONE]$rst Deep reset finished. Restart your PC if network issues persist."
+                    } catch {
+                        Write-Host "  ${red}[FAIL]$rst Deep network reset failed: $($_.Exception.Message)"
+                        Write-Log "Deep network reset failed: $($_.Exception.Message)"
+                    }
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+        }
+    }
+}
+
+# ==============================================================================
+# NETWORK SUBMENU 5: DIAGNOSTICS & CALCULATORS
+# ==============================================================================
+function Show-NetworkDiagMenu {
+    while ($true) {
+        $header = {
+            Show-NetBanner
+            Write-Host "  ${cyn}:: DIAGNOSTICS & CALCULATORS ::$rst   ${gry}Health, Wi-Fi, speed, proxy, snapshot, subnet, MAC, cheatsheet$rst"
+            Write-Host ''
+        }
+        $items = @(
+            @{ Key = '1'; Label = 'Network Health Card';          Color = $grn; Desc = '[SAFE] PASS/FAIL gateway+DNS+TCP+link' },
+            @{ Key = '2'; Label = 'Wi-Fi Link Quality';           Color = $cyn; Desc = '[SAFE] Signal %, band, channel, rates' },
+            @{ Key = '3'; Label = 'Internet Speed Test';          Color = $cyn; Desc = '[SAFE] Cloudflare download Mbps' },
+            @{ Key = '4'; Label = 'Proxy Configuration';          Color = $cyn; Desc = '[SAFE] WinHTTP + user proxy check' },
+            @{ Key = '5'; Label = 'Network Deep Snapshot';        Color = $cyn; Desc = '[SAFE] WLAN/routes/ARP/proxy dump' },
+            @{ Key = '6'; Label = 'Subnet / IP Calculator';       Color = $cyn; Desc = '[SAFE] CIDR, mask, host range, broadcast' },
+            @{ Key = '7'; Label = 'MAC Vendor Lookup (Offline)';  Color = $cyn; Desc = '[SAFE] OUI prefix + vendor, no API call' },
+            @{ Key = '8'; Label = 'Open Network Cheatsheet';      Color = $pur; Desc = '[SAFE] Full command reference list' },
+            @{ Key = 'B'; Label = 'Back to Network Center';       Color = $gry; Desc = 'Return to network workbenches' }
+        )
+
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net-diag'
+        switch ($opt) {
+            'BACK' { return }
+            'B' { return }
+            '1' { $script:LastToolkitOutput = Show-NetworkHealthCard; Read-Host "  Press Enter to return" }
+            '2' { $script:LastToolkitOutput = Show-WifiLinkSummary; Read-Host "  Press Enter to return" }
+            '3' { $script:LastToolkitOutput = Show-DownloadSpeedTest; Read-Host "  Press Enter to return" }
+            '4' { $script:LastToolkitOutput = Show-ProxySummary; Read-Host "  Press Enter to return" }
+            '5' { $script:LastToolkitOutput = Show-NetworkDeepSnapshot; Read-Host "  Press Enter to return" }
+            '6' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: SUBNET / IP CALCULATOR (IPv4) ::$rst"
+                Write-Host "  ${gry}Examples: 192.168.1.10/24 | 10.0.0.4/30 | 192.168.1.10 255.255.255.0$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $cidrIn = (Read-Host "  CIDR or IP + mask (blank cancels)").Trim()
+                Write-Host ''
+                if ($cidrIn -eq '') {
+                    Write-Host "  ${gry}Cancelled.$rst"
+                } else {
+                    $subnetReport = Get-NetSubnetInfo -Cidr $cidrIn
+                    Write-NetworkReport -Report $subnetReport
+                    if ($subnetReport.Ok) {
+                        Write-Log "Subnet calculator: $($subnetReport.Input) -> $($subnetReport.Cidr)"
+                    }
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '7' {
+                Clear-Host
+                Show-NetBanner
+                Write-Host "  ${cyn}:: MAC VENDOR LOOKUP (OFFLINE OUI TABLE) ::$rst"
+                Write-Host "  ${gry}Examples: B8-27-EB-12-34-56 | 00:1A:2B:3C:4D:5E | 001122334455$rst"
+                Write-Host "  ${gry}Uses the bundled curated OUI subset in Config\oui-vendors.json. No online API call.$rst"
+                Write-Host "  ${gry}------------------------------------------------------------------------------------------$rst"
+                $macIn = (Read-Host "  MAC address (blank cancels)").Trim()
+                Write-Host ''
+                if ($macIn -eq '') {
+                    Write-Host "  ${gry}Cancelled.$rst"
+                } else {
+                    try {
+                        $macInfo = Get-NetMacVendor -MacAddress $macIn
+                        $lines = @(
+                            ':: MAC VENDOR LOOKUP (OFFLINE OUI TABLE) ::',
+                            "  MAC address : $($macInfo.Input)",
+                            "  Normalized  : $($macInfo.Normalized)",
+                            "  OUI prefix  : $($macInfo.Oui)",
+                            "  Vendor      : $($macInfo.Vendor)",
+                            "  Address type: $(if ($macInfo.LocallyAdministered) { 'Locally administered (randomized/private)' } else { 'Globally unique (burned-in)' })"
+                        )
+                        if ($macInfo.Known) {
+                            $lines += '[INFO] Matched the offline OUI vendor table. No network lookup was made.'
+                        } else {
+                            $lines += '[INFO] Prefix is not in the curated offline subset. It may be a small vendor or a randomized MAC.'
+                        }
+                        $macReport = [pscustomobject]@{ Ok = $true; Lines = @($lines); Error = '' }
+                        Write-NetworkReport -Report $macReport
+                        Write-Log "MAC vendor lookup: $($macInfo.Oui) -> $($macInfo.Vendor)"
+                    } catch {
+                        Write-Host "  ${red}[INVALID]$rst $($_.Exception.Message)"
+                    }
+                }
+                Write-Host ''
+                Read-Host "  Press Enter to return"
+            }
+            '8' { Show-NetworkCheatsheet }
+        }
+    }
+}
+
+function Show-NetworkMenu {
+    while ($true) {
+        $header = {
+            Show-NetBanner
+            Write-Host "  ${cyn}:: NETWORK & PING CENTER ::$rst   ${gry}Five workbenches: ping/trace, ports/HTTP, DNS/DHCP, adapters, diagnostics$rst"
+            Write-Host ''
+        }
+
+        $items = @(
+            @{ Key = '1'; Label = 'Ping & Trace';                Color = $grn; Desc = '[SAFE] Quick/batch ping, live traceroute, MTU discovery' },
+            @{ Key = '2'; Label = 'Ports & HTTP';                Color = $cyn; Desc = '[SAFE] TCP port probe, scanner, HTTP/HTTPS probe' },
+            @{ Key = '3'; Label = 'DNS & DHCP';                  Color = $pur; Desc = '[SAFE] Lookups, leak check, benchmark, switcher, DHCP' },
+            @{ Key = '4'; Label = 'Adapters & Routing';          Color = $yel; Desc = '[SAFE] IP info, ARP/routes, gateway page, adapter reset' },
+            @{ Key = '5'; Label = 'Diagnostics & Calculators';   Color = $cyn; Desc = '[SAFE] Health, Wi-Fi, speed, proxy, subnet, MAC lookup' },
+            @{ Key = 'B'; Label = 'Back to Hub';                 Color = $gry; Desc = 'Return to RIGKIT main menu' }
+        )
+
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'net'
+        switch ($opt) {
+            'BACK' { return }
+            'B' { return }
+            '1' { Show-NetworkPingMenu }
+            '2' { Show-NetworkPortsMenu }
+            '3' { Show-NetworkDnsMenu }
+            '4' { Show-NetworkAdaptersMenu }
+            '5' { Show-NetworkDiagMenu }
         }
     }
 }
