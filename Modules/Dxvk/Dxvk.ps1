@@ -19,9 +19,6 @@ if (-not $script:DxvkRoot) {
 if (-not (Test-Path variable:script:DxvkSelectedGame)) {
     $script:DxvkSelectedGame = $null
 }
-if (-not (Test-Path variable:script:DxvkLodBias)) {
-    $script:DxvkLodBias = [decimal]0
-}
 
 # ==============================================================================
 # Native read-only helpers (Vulkan probe and bounded PE scanner)
@@ -1744,64 +1741,14 @@ function Get-DxvkDeployFileNames {
     return @($unique.ToArray())
 }
 
-function ConvertTo-DxvkLodBiasValue {
-    param([string]$Value = '0.0')
-    $text = ([string]$Value).Trim()
-    if ($text.StartsWith('+')) { $text = $text.Substring(1).Trim() }
-    if ($text -notmatch '^(?:\d+(?:\.\d+)?|\.\d+)$') {
-        throw 'DXVK texture LOD bias must be a decimal number between 0.0 and 1.0.'
-    }
-    $parsed = [decimal]0
-    if (-not [decimal]::TryParse($text, [System.Globalization.NumberStyles]::AllowDecimalPoint, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsed)) {
-        throw 'DXVK texture LOD bias could not be parsed.'
-    }
-    if ($parsed -lt 0 -or $parsed -gt 1) {
-        throw 'DXVK texture LOD bias must be between 0.0 and 1.0. DXVK supports -2.0 to 1.0, but RIGKIT limits this control to positive softening from 0.0 to 1.0.'
-    }
-    return [decimal]::Round($parsed, 2)
-}
-
-function Format-DxvkLodBiasValue {
-    param([decimal]$Value = 0)
-    $rounded = [decimal]::Round($Value, 2)
-    if ($rounded -lt 0 -or $rounded -gt 1) {
-        throw 'DXVK texture LOD bias must be between 0.0 and 1.0.'
-    }
-    return [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, '{0:0.00}', $rounded)
-}
-
-function Get-DxvkLodBiasDisplay {
-    param([decimal]$Value = 0)
-    $text = Format-DxvkLodBiasValue -Value $Value
-    if ($Value -gt 0) { return "+$text" }
-    return "$text (default)"
-}
-
 function Get-DxvkConfigFileContent {
-    param(
-        [string]$LodBias = '0.0',
-        [string[]]$Apis = @()
+    $lines = @(
+        '# RIGKIT DXVK Wrapper (Experimental) - generated per game',
+        '# Default DXVK texture LOD bias remains 0.0.',
+        '# RIGKIT applies no blur presets and no low-spec or potato LOD settings.',
+        '# Optional DXVK settings reference: https://github.com/doitsujin/dxvk/wiki'
     )
-    $lod = ConvertTo-DxvkLodBiasValue -Value $LodBias
-    $lodText = Format-DxvkLodBiasValue -Value $lod
-    $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add('# RIGKIT DXVK Wrapper (Experimental) - generated per game')
-    if ($lod -gt 0) {
-        $lines.Add("# Optional DXVK texture LOD bias: +$lodText. Positive values reduce texture detail.")
-        $lines.Add('# DXVK supported range is -2.0 to 1.0. RIGKIT limits this setting to 0.0 to +1.0.')
-        $apiList = @($Apis | Where-Object { $_ })
-        if ($apiList -contains 'DX9') {
-            $lines.Add("d3d9.samplerLodBias = $lodText")
-        }
-        if (($apiList -contains 'DX10') -or ($apiList -contains 'DX11') -or (@($apiList).Count -eq 0)) {
-            $lines.Add("d3d11.samplerLodBias = $lodText")
-        }
-    } else {
-        $lines.Add('# Default DXVK texture LOD bias remains 0.0.')
-        $lines.Add('# No samplerLodBias override is written at 0.0.')
-    }
-    $lines.Add('# Optional DXVK settings reference: https://github.com/doitsujin/dxvk/wiki')
-    return (($lines.ToArray() -join "`r`n") + "`r`n")
+    return (($lines -join "`r`n") + "`r`n")
 }
 
 function Test-DxvkGameRunning {
@@ -1835,8 +1782,7 @@ function New-DxvkInstallPlan {
     param(
         $Game,
         $Package = $null,
-        $Probe = $null,
-        [string]$LodBias = '0.0'
+        $Probe = $null
     )
     if (-not $Game -or -not $Game.PSObject.Properties['exePath'] -or [string]::IsNullOrWhiteSpace([string]$Game.exePath)) {
         throw 'A game target is required.'
@@ -1845,8 +1791,6 @@ function New-DxvkInstallPlan {
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Game executable not found: $exe" }
     $targetDir = Split-Path -Parent $exe
     $gameName = if ($Game.PSObject.Properties['name'] -and $Game.name) { [string]$Game.name } else { [System.IO.Path]::GetFileNameWithoutExtension($exe) }
-    $lodValue = ConvertTo-DxvkLodBiasValue -Value $LodBias
-    $lodText = Format-DxvkLodBiasValue -Value $lodValue
     $pe = Get-DxvkPeInfo -Path $exe
     $apis = @($pe.apis | Where-Object { $_ })
     $supported = @($apis | Where-Object { $_ -in @('DX9', 'DX10', 'DX11') })
@@ -2007,12 +1951,7 @@ function New-DxvkInstallPlan {
     $warnings.Add('Borderless or windowed fullscreen mode is preferred; exclusive fullscreen can behave badly.')
     $warnings.Add('Anti-cheat and online game policies may be affected. Check the game policy before use.')
     $warnings.Add('Fan launchers or game updates may replace or wipe wrapper files.')
-    if ($lodValue -gt 0) {
-        $warnings.Add("DXVK texture LOD bias will be +$lodText in generated dxvk.conf (positive reduces texture detail). DXVK supported range is -2.0 to 1.0; RIGKIT offers 0.0 to +1.0. Results vary by game and no FPS gain is promised.")
-        $warnings.Add('DXVK texture LOD bias is applied only through DXVK. It is not AMD LodAdj and does not change system folders.')
-    } else {
-        $warnings.Add('Texture LOD bias stays at the DXVK default 0.0. No FPS gain is promised.')
-    }
+    $warnings.Add('Texture LOD bias stays at DXVK default 0.0. RIGKIT applies no blur presets and makes no FPS promise.')
     $warnings.Add('Files are placed only in the selected game folder. RIGKIT never writes DXVK files to System32 or SysWOW64.')
 
     $needsDownload = [bool]($Package -and ((-not $cache.ready) -or $cacheFileMissing))
@@ -2032,8 +1971,6 @@ function New-DxvkInstallPlan {
         compatibility = @($compat)
         compatibilityReason = $compatReason
         probe = $Probe
-        lodBias = $lodText
-        lodBiasEnabled = [bool]($lodValue -gt 0)
         cache = $cache
         requiredFiles = @($required.ToArray())
         conflicts = @($conflicts.ToArray())
@@ -2058,12 +1995,6 @@ function Format-DxvkInstallPlan {
     $apiText = if (@($Plan.apis).Count -gt 0) { @($Plan.apis) -join ', ' } else { 'none detected' }
     $archText = if ($Plan.architecture) { [string]$Plan.architecture } else { 'unknown' }
     $lines.Add("Architecture: $archText | Detected APIs: $apiText")
-    $planLod = if ($Plan.PSObject.Properties['lodBias'] -and $Plan.lodBias -ne $null) { [string]$Plan.lodBias } else { '0.0' }
-    $planLodValue = [decimal]0
-    try { $planLodValue = ConvertTo-DxvkLodBiasValue -Value $planLod } catch { $planLodValue = [decimal]0 }
-    $planLodText = Format-DxvkLodBiasValue -Value $planLodValue
-    $lodSummary = if ($planLodValue -gt 0) { "+$planLodText (DXVK samplerLodBias)" } else { '0.00 (DXVK default)' }
-    $lines.Add("Texture LOD bias: $lodSummary")
     if ($Plan.package) {
         $deviceSuffix = if ($Plan.selectedDevice) { " | Device: $($Plan.selectedDevice)" } else { '' }
         $lines.Add("Package: DXVK $($Plan.package.version)$deviceSuffix")
@@ -2088,8 +2019,7 @@ function Format-DxvkInstallPlan {
             $conflict = @($Plan.conflicts | Where-Object { $_.name -ieq $rf.name }).Count -gt 0
             $conflictTag = if ($conflict) { ' [CONFLICT - needs OVERWRITE approval]' } else { '' }
             if ($rf.sourceType -eq 'generated') {
-                $genNote = if ($planLodValue -gt 0) { "generated config (DXVK texture LOD bias +$planLodText)" } else { 'generated config (default LOD 0.0)' }
-                $lines.Add("  $targetName <- $genNote$conflictTag")
+                $lines.Add("  $targetName <- generated config (default LOD 0.0, no blur preset)$conflictTag")
             } else {
                 $srcText = if ($rf.sourcePath) { [string]$rf.sourcePath } else { '<cache missing>' }
                 $lines.Add("  $targetName <- $srcText$conflictTag")
@@ -2143,7 +2073,6 @@ function Invoke-DxvkInstall {
         targetExe = ''
         targetDir = ''
         packageVersion = ''
-        lodBias = ''
         filesWritten = 0
         backedUp = 0
         results = @()
@@ -2165,12 +2094,10 @@ function Invoke-DxvkInstall {
             throw "Install refused: package '$($Plan.package.version)' is not in the pinned catalog."
         }
         $probe = if ($Plan.PSObject.Properties['probe'] -and $Plan.probe) { $Plan.probe } else { Get-DxvkVulkanProbe }
-        $planLod = if ($Plan.PSObject.Properties['lodBias'] -and $Plan.lodBias -ne $null) { [string]$Plan.lodBias } else { '0.0' }
-        $fresh = New-DxvkInstallPlan -Game $Plan.game -Package $pkgMatch[0] -Probe $probe -LodBias $planLod
+        $fresh = New-DxvkInstallPlan -Game $Plan.game -Package $pkgMatch[0] -Probe $probe
         $report.targetExe = [string]$fresh.targetExe
         $report.targetDir = [string]$fresh.targetDir
         if ($fresh.package) { $report.packageVersion = [string]$fresh.package.version }
-        $report.lodBias = [string]$fresh.lodBias
         if (-not $fresh.canInstall) {
             throw "Install refused: $(@($fresh.blockers) -join '; ')"
         }
@@ -2248,7 +2175,7 @@ function Invoke-DxvkInstall {
                 }
                 Copy-Item -LiteralPath $srcPath -Destination $destPath -Force -ErrorAction Stop
             } else {
-                [System.IO.File]::WriteAllText($destPath, (Get-DxvkConfigFileContent -LodBias ([string]$fresh.lodBias) -Apis @($fresh.supportedApis)), $utf8)
+                [System.IO.File]::WriteAllText($destPath, (Get-DxvkConfigFileContent), $utf8)
             }
             $newHash = Get-DxvkFileSha256 -Path $destPath
             $newSize = [int64](Get-Item -LiteralPath $destPath -ErrorAction Stop).Length
@@ -2276,7 +2203,6 @@ function Invoke-DxvkInstall {
             apis = @($fresh.supportedApis)
             packageVersion = [string]$fresh.package.version
             packageSha256 = [string]$fresh.package.sha256
-            lodBias = [string]$fresh.lodBias
             installedAt = (Get-Date).ToString('o')
             installedBy = 'RIGKIT v4.0.0'
             uninstalled = $false
@@ -2287,7 +2213,7 @@ function Invoke-DxvkInstall {
         $report.ok = $true
         $report.manifestPath = $manifestPath
         $report.results = @($resultList.ToArray())
-        Write-DxvkLog "Installed DXVK $($fresh.package.version) into $($fresh.targetDir) for $($fresh.gameName); lodBias=$($fresh.lodBias); manifest $manifestPath; files=$($fileEntries.Count); backedUp=$($report.backedUp)"
+        Write-DxvkLog "Installed DXVK $($fresh.package.version) into $($fresh.targetDir) for $($fresh.gameName); manifest $manifestPath; files=$($fileEntries.Count); backedUp=$($report.backedUp)"
         return [pscustomobject]$report
     } catch {
         $err = $_.Exception.Message
@@ -2472,14 +2398,6 @@ function Get-DxvkUninstallPreview {
     $lines.Add("Game: $($m.gameName)")
     $lines.Add("Target: $($m.targetExe)")
     $lines.Add("Package: DXVK $($m.packageVersion)")
-    if ($m.PSObject.Properties['lodBias'] -and -not [string]::IsNullOrWhiteSpace([string]$m.lodBias)) {
-        try {
-            $mLodValue = ConvertTo-DxvkLodBiasValue -Value ([string]$m.lodBias)
-            if ($mLodValue -gt 0) {
-                $lines.Add("Texture LOD bias: +$(Format-DxvkLodBiasValue -Value $mLodValue) (DXVK samplerLodBias)")
-            }
-        } catch { }
-    }
     if ($m.PSObject.Properties['uninstalled'] -and [bool]$m.uninstalled) {
         $lines.Add('Status: this manifest is already marked as uninstalled.')
     }
@@ -2662,9 +2580,8 @@ function Get-DxvkInfoLines {
         'Manifests are stored in Backups\Dxvk\<game>_<timestamp>.json and are restored with typed RESTORE.',
         'Restore removes or restores only files recorded in the RIGKIT manifest and only inside the game folder.',
         'RIGKIT never writes DXVK files to System32, SysWOW64, or the Windows folder.',
-        'Texture LOD bias default 0.0. Optional [L] writes DXVK samplerLodBias from 0.0 to +1.0 in dxvk.conf.',
-        'DXVK LOD bias is not AMD LodAdj, results vary by game, and no FPS gain is promised.',
-        'DXVK on Windows is experimental and not officially supported by DXVK.',
+        'Texture LOD bias remains DXVK default 0.0. There are no blur, clay, or potato presets.',
+        'No FPS gain is promised. DXVK on Windows is experimental and not officially supported by DXVK.',
         'Overlays can conflict, borderless fullscreen is preferred, anti-cheat or online policies may be affected,',
         'and fan launchers or game updates may replace or wipe wrapper files.',
         'DXVK is licensed under the zlib/libpng license. See Config\Dxvk\DXVK-LICENSE.txt.'
@@ -2780,76 +2697,27 @@ function Select-DxvkGameFromReport {
     return $null
 }
 
-function Show-DxvkLodBiasMenu {
-    while ($true) {
-        $current = Format-DxvkLodBiasValue -Value ([decimal]$script:DxvkLodBias)
-        $currentDisplay = Get-DxvkLodBiasDisplay -Value ([decimal]$script:DxvkLodBias)
-        $items = @(
-            @{ Key = '0'; Label = '0.00 - DXVK default'; Color = $grn; Desc = 'No samplerLodBias override is written' },
-            @{ Key = '1'; Label = '+0.25 - mild texture softening'; Color = $cyn; Desc = 'd3d11/d3d9.samplerLodBias = 0.25' },
-            @{ Key = '2'; Label = '+0.50 - medium texture softening'; Color = $cyn; Desc = 'd3d11/d3d9.samplerLodBias = 0.50' },
-            @{ Key = '3'; Label = '+0.75 - strong texture softening'; Color = $yel; Desc = 'd3d11/d3d9.samplerLodBias = 0.75' },
-            @{ Key = '4'; Label = '+1.00 - maximum DXVK offset'; Color = $yel; Desc = 'DXVK official upper limit; results vary by game' },
-            @{ Key = 'C'; Label = 'Custom value (0.0 to 1.0)'; Color = $cyn; Desc = 'Enter a decimal value manually' },
-            @{ Key = 'B'; Label = 'Back to DXVK Wrapper'; Color = $gry; Desc = (Get-DxvkShortText -Text "Current: $currentDisplay" -MaxLength 60) }
-        )
-        $header = {
-            Show-DxvkBanner
-            Write-Host "  ${cyn}:: DXVK TEXTURE LOD BIAS ::$rst   ${gry}Applied through generated dxvk.conf$rst"
-            Write-Host "  ${slv}Current:$rst ${wht}$currentDisplay$rst   ${slv}Next install:$rst ${wht}$current$rst"
-            Write-Host "  ${gry}Positive values reduce texture detail. DXVK range -2.0 to 1.0; RIGKIT offers 0.0 to +1.0.$rst"
-            Write-Host "  ${gry}DX9 uses d3d9.samplerLodBias; DX10/11 use d3d11.samplerLodBias. Not AMD LodAdj.$rst"
-            Write-Host "  ${gry}Changes apply to the next preview/install. Restore an active wrapper before changing its bias.$rst"
-            Write-Host ''
-        }
-        $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'dxvklod'
-        if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return }
-        switch ($pick) {
-            '0' { $script:DxvkLodBias = [decimal]0.00 }
-            '1' { $script:DxvkLodBias = [decimal]0.25 }
-            '2' { $script:DxvkLodBias = [decimal]0.50 }
-            '3' { $script:DxvkLodBias = [decimal]0.75 }
-            '4' { $script:DxvkLodBias = [decimal]1.00 }
-            'C' {
-                $raw = Read-Host "  Enter texture LOD bias from 0.0 to 1.0, or Enter to cancel"
-                if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                    try {
-                        $script:DxvkLodBias = ConvertTo-DxvkLodBiasValue -Value $raw
-                    } catch {
-                        Write-Host "  ${red}[ERROR]$rst $($_.Exception.Message)"
-                        Read-Host "  Press Enter to continue"
-                    }
-                }
-            }
-        }
-    }
-}
-
 function Show-DxvkMenu {
     while ($true) {
         Clear-Host
         $activeManifests = @(Get-DxvkManifestList)
         $activeCount = $activeManifests.Count
         $targetText = if ($script:DxvkSelectedGame) { "$($script:DxvkSelectedGame.name) [$($script:DxvkSelectedGame.exeName)]" } else { 'none selected' }
-        $lodValueText = Format-DxvkLodBiasValue -Value ([decimal]$script:DxvkLodBias)
-        $lodDisplayText = Get-DxvkLodBiasDisplay -Value ([decimal]$script:DxvkLodBias)
         $header = {
             Show-DxvkBanner
             Write-Host "  ${cyn}:: DXVK WRAPPER (EXPERIMENTAL) ::$rst   ${gry}DX9 / DX10 / DX11 only | Per-game DLLs | Preview first$rst"
             Write-Host "  ${slv}Target:$rst ${wht}$targetText$rst   ${slv}Active wrappers:$rst ${yel}$activeCount$rst"
-            Write-Host "  ${slv}Texture LOD bias:$rst ${wht}$lodDisplayText$rst ${gry}(DXVK config only; [L] changes)$rst"
             Write-Host "  ${gry}Windows support is experimental. Pinned official GitHub packages, SHA256 verified, cached on consent.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = '1'; Label = 'Scan Games (Automatic)'; Color = $cyn; Desc = 'Read-only Steam, Epic, GOG, and running process discovery' },
             @{ Key = '2'; Label = 'Manual Target (.exe or folder)'; Color = $cyn; Desc = 'Type or browse for a game executable or folder' },
-            @{ Key = 'L'; Label = "Texture LOD Bias ($lodDisplayText)"; Color = $cyn; Desc = 'Optional DXVK samplerLodBias 0.0 to +1.0 for next install' },
             @{ Key = '3'; Label = 'Preview Install (Selected Game)'; Color = $grn; Desc = 'Read-only: files, cache, conflicts, blockers, warnings' },
             @{ Key = '4'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, YES download consent, typed DXVK, then install' },
             @{ Key = '5'; Label = 'Installed Wrappers & Restore...'; Color = $yel; Desc = 'List manifests, preview, type RESTORE to uninstall' },
             @{ Key = '6'; Label = 'Vulkan Probe & Package Status'; Color = $cyn; Desc = 'Read-only device capabilities and pinned DXVK matching' },
-            @{ Key = '7'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'DX9-DX11 only, no VKD3D, optional LOD bias, experimental notes' },
+            @{ Key = '7'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'DX9-DX11 only, no VKD3D, LOD 0.0, experimental notes' },
             @{ Key = '8'; Label = 'View DXVK Log'; Color = $gry; Desc = 'Last 30 lines from Logs\dxvk.log' },
             @{ Key = 'B'; Label = 'Back to GPU Tweaks'; Color = $gry; Desc = 'Return to the GPU Tweaks hub' }
         )
@@ -2918,11 +2786,6 @@ function Show-DxvkMenu {
             continue
         }
 
-        if ($opt -eq 'L') {
-            Show-DxvkLodBiasMenu
-            continue
-        }
-
         if ($opt -eq '3') {
             if (-not $script:DxvkSelectedGame) {
                 Clear-Host
@@ -2933,7 +2796,7 @@ function Show-DxvkMenu {
             }
             try {
                 $probe = Get-DxvkVulkanProbe
-                $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Probe $probe -LodBias $lodValueText
+                $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Probe $probe
             } catch {
                 Clear-Host
                 Show-DxvkBanner
@@ -2958,7 +2821,7 @@ function Show-DxvkMenu {
             }
             try {
                 $probe = Get-DxvkVulkanProbe
-                $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Probe $probe -LodBias $lodValueText
+                $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Probe $probe
             } catch {
                 Clear-Host
                 Show-DxvkBanner
@@ -2996,7 +2859,7 @@ function Show-DxvkMenu {
                     continue
                 }
                 try {
-                    $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Package $plan.package -Probe $probe -LodBias $lodValueText
+                    $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Package $plan.package -Probe $probe
                 } catch {
                     Write-Host "  ${red}[ERROR]$rst Could not refresh the plan: $($_.Exception.Message)"
                     Read-Host "  Press Enter to continue"
@@ -3032,7 +2895,7 @@ function Show-DxvkMenu {
             Write-Host ''
             if ($installResult.ok) {
                 Write-Host "  ${grn}[INSTALLED]$rst DXVK $($installResult.packageVersion) installed for $($script:DxvkSelectedGame.name)."
-                Write-Host "  ${gry}Files written: $($installResult.filesWritten) | Replaced and backed up: $($installResult.backedUp) | Texture LOD bias: $($installResult.lodBias)$rst"
+                Write-Host "  ${gry}Files written: $($installResult.filesWritten) | Replaced and backed up: $($installResult.backedUp)$rst"
                 Write-Host "  ${gry}Manifest: $($installResult.manifestPath)$rst"
                 Write-Host "  ${gry}Use [5] Installed Wrappers & Restore to uninstall and restore only RIGKIT-added files.$rst"
             } else {
