@@ -5,14 +5,12 @@ param(
     [switch]$Export,   # Save redacted health report to Logs\ and exit
     [switch]$History,  # Print last 20 activity log lines and exit
     [switch]$Detect,   # Print hardware detection + capability map and exit
-    [switch]$GameScan, # Print read-only DXVK game scan and exit
-    [Parameter(Position=0)][string]$ScanPath = '', # Optional path for -GameScan
-    [switch]$Json,     # With -Detect or -GameScan: emit machine-readable JSON
+    [switch]$Json,     # With -Detect: emit machine-readable JSON
     [switch]$Help      # Show CLI usage
 )
 
 $ToolkitRoot = $PSScriptRoot
-foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\Debloat\Debloat.ps1', 'Modules\Dxvk\Dxvk.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
+foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\Debloat\Debloat.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
     $modPath = Join-Path $ToolkitRoot $mod
     if (Test-Path -LiteralPath $modPath) { . $modPath }
 }
@@ -24,7 +22,7 @@ foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth
 #   providers : AMD UMD tweaks today; NVIDIA / Intel / generic read-only paths
 # ==============================================================================
 
-$script:CliMode = [bool]($Health -or $NetTest -or $Export -or $History -or $Detect -or $GameScan -or $Help)
+$script:CliMode = [bool]($Health -or $NetTest -or $Export -or $History -or $Detect -or $Help)
 
 # Self-elevate to Administrator (CLI flags never elevate)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -1160,13 +1158,12 @@ function Show-GpuTweaksMenu {
         $header = {
             Show-GpuTweaksBanner
             Write-Host "  ${slv}GPU:$rst ${wht}$gpuName$rst $vendorTag ${gry}[$slotLabel]$rst   ${slv}Status:$rst ${yel}$amdState$rst"
-            Write-Host "  ${gry}Pages: Low-Spec + GPU Tweaks work on every GPU; AMD UMD is Radeon-only; DXVK Wrapper is experimental DX9-DX11.$rst"
+            Write-Host "  ${gry}Three pages: Low-Spec + GPU / Performance Tweaks work on every GPU; AMD UMD is Radeon-only.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = 'L'; Label = 'Low-Spec Mode (All GPUs)';   Color = $grn; Desc = 'Windows-level tweaks, tiers, preview diff & undo' },
             @{ Key = 'P'; Label = 'GPU / Performance Tweaks';   Color = $cyn; Desc = 'Config-driven tweaks matched to GPU vendor + tier' },
-            @{ Key = 'D'; Label = 'DXVK Wrapper (Experimental)'; Color = $cyn; Desc = 'DX9-DX11 only: pinned official packages, preview, cache, restore' },
             @{ Key = 'A'; Label = 'AMD UMD Profiles (AMD only)'; Color = $(if ($gpuMatched) { $yel } else { $gry }); Desc = $(if ($gpuMatched) { 'LodAdj levels 1-6, Hybrid, diff & reset (Radeon)' } else { "Not available on $gpuVendor - read-only / N/A" }) },
             @{ Key = 'B'; Label = 'Back to Hub';                Color = $gry; Desc = 'Return to RIGKIT main menu' }
         )
@@ -1176,7 +1173,6 @@ function Show-GpuTweaksMenu {
             'B'    { return }
             'L'    { Show-LowSpecMenu }
             'P'    { Show-GpuPerfTweaksMenu }
-            'D'    { Show-DxvkMenu }
             'A'    { Show-PotatoMenu }
         }
     }
@@ -2577,8 +2573,7 @@ if ($script:CliMode) {
             Write-Output ''
             Write-Output '    -Help     Show this help'
             Write-Output '    -Detect   Hardware detection + capability map (any vendor)'
-            Write-Output '    -GameScan [path]  Read-only DXVK game scan (optional .exe or folder)'
-            Write-Output '    -Json     With -Detect or -GameScan: machine-readable JSON output'
+            Write-Output '    -Json     With -Detect: machine-readable JSON output'
             Write-Output '    -Health   Full health check (all modules)'
             Write-Output '    -NetTest  Network PASS/FAIL card'
             Write-Output '    -Export   Save masked health report to Logs\'
@@ -2586,22 +2581,8 @@ if ($script:CliMode) {
             Write-Output ''
             Write-Output '  Flags can be combined: -Health -Export saves the full report.'
             Write-Output '  -Detect -Json prints the hardware JSON used by GUI / web front-ends.'
-            Write-Output '  -GameScan [path] -Json prints read-only DXVK game discovery results.'
             Write-Output ''
             Write-Output '  RIGKIT v4.0.0 - Created by Master J.'
-            exit 0
-        }
-        if ($GameScan) {
-            if ([string]::IsNullOrWhiteSpace($ScanPath)) {
-                $gameScanReport = Get-DxvkGameScan
-            } else {
-                $gameScanReport = Get-DxvkGameScan -Path $ScanPath
-            }
-            if ($Json) {
-                Write-Output ($gameScanReport | ConvertTo-Json -Depth 12)
-            } else {
-                Write-Output (Format-DxvkGameScanReport -Report $gameScanReport)
-            }
             exit 0
         }
         if ($Detect) {
