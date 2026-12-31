@@ -10,7 +10,7 @@ param(
 )
 
 $ToolkitRoot = $PSScriptRoot
-foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
+foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\Debloat\Debloat.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
     $modPath = Join-Path $ToolkitRoot $mod
     if (Test-Path -LiteralPath $modPath) { . $modPath }
 }
@@ -356,6 +356,12 @@ function Show-BlockBanner {
         }
     }
     Write-Host ''
+}
+
+function Show-DebloatBanner {
+    $lc = @('255;140;120','252;120;110','248;100;104','240;82;96','220;65;90','196;50;80','170;38;70')
+    $rc = @('150;255;200','125;248;180','100;240;160','72;227;138','52;215;120','32;185;90','18;150;68')
+    Show-BlockBanner -Left (Get-BlockArt 'DEBLOAT') -Right (Get-BlockArt 'APPS') -LeftColors $lc -RightColors $rc
 }
 
 function Show-HubBanner {
@@ -2532,6 +2538,7 @@ while ($true) {
         @{ Key = '4'; Label = 'BACKUP & SAFETY VAULT';   Color = $yel; Desc = 'Sanity Check, .reg Backups, Restore & Logs' },
         @{ Key = '5'; Label = 'NETWORK & PING CENTER';   Color = $pur; Desc = '1-Click Commands, DNS Switch & Cheatsheet' },
         @{ Key = '6'; Label = 'SYSTEM HEALTH & TOOLS';   Color = $cyn; Desc = 'v4 Modules: Health, Security, Privacy, Repair' },
+        @{ Key = '7'; Label = 'DEBLOAT & APPS';          Color = $red; Desc = 'Native Appx allowlist remover, Safe profile, preview first' },
         @{ Key = 'Q'; Label = 'Quit Toolkit';            Color = $red; Desc = 'Close RIGKIT (Alt+F4 also works)' },
         @{ Key = '0'; Label = 'Exit Toolkit';            Color = $gry; Desc = 'Close RIGKIT' }
     )
@@ -2547,6 +2554,7 @@ while ($true) {
         '4' { Show-VaultMenu }
         '5' { Show-NetworkMenu }
         '6' { Show-ToolkitModulesMenu }
+        '7' { Show-DebloatMenu }
     }
 }
 }

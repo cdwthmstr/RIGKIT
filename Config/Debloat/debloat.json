@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "description": "Native RIGKIT Debloat & Apps config. Only exact Appx package IDs listed in allowlist can be removed. Safe is the default profile. Protected patterns are a second safety layer and always win over the allowlist. This is a curated RIGKIT list, not a remote script.",
+  "defaultProfile": "Safe",
+  "removeProvisionedByDefault": true,
+  "profiles": [
+    {
+      "id": "Safe",
+      "label": "Safe (default)",
+      "description": "Consumer, promo, news, legacy media, and optional productivity apps. Keeps Store, terminal, browsers, runtimes, security, calculator, notepad, photos, and shell components."
+    },
+    {
+      "id": "Extended",
+      "label": "Extended",
+      "description": "Everything in Safe plus optional Camera, Sticky Notes, Phone Link, and Sound Recorder, still limited to the exact allowlist."
+    }
+  ],
+  "protectedPatterns": [
+    "Microsoft.WindowsStore*",
+    "Microsoft.StorePurchaseApp*",
+    "Microsoft.DesktopAppInstaller*",
+    "Microsoft.WindowsTerminal*",
+    "Microsoft.WindowsNotepad*",
+    "Microsoft.WindowsCalculator*",
+    "Microsoft.Windows.Photos*",
+    "Microsoft.ScreenSketch*",
+    "Microsoft.Paint*",
+    "Microsoft.SecHealthUI*",
+    "Microsoft.Windows.ShellExperienceHost*",
+    "Microsoft.Windows.StartMenuExperienceHost*",
+    "Microsoft.Windows.Search*",
+    "Microsoft.Windows.Cortana*",
+    "MicrosoftWindows.Client.CBS*",
+    "MicrosoftWindows.Client.Core*",
+    "Microsoft.WindowsAppRuntime*",
+    "Microsoft.UI.Xaml*",
+    "Microsoft.VCLibs*",
+    "Microsoft.NET.Native*",
+    "Microsoft.Services.Store.Engagement*",
+    "Microsoft.AAD.BrokerPlugin*",
+    "Microsoft.AccountsControl*",
+    "Microsoft.LockApp*",
+    "Microsoft.MicrosoftEdge*",
+    "Microsoft.Edge*"
+  ],
+  "allowlist": [
+    {
+      "id": "Microsoft.BingNews",
+      "label": "News",
+      "description": "MSN News feed app",
+      "category": "News & weather",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.BingWeather",
+      "label": "Weather",
+      "description": "MSN Weather app",
+      "category": "News & weather",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.BingFinance",
+      "label": "Finance (legacy)",
+      "description": "Legacy MSN Finance app",
+      "category": "News & weather",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.BingSports",
+      "label": "Sports (legacy)",
+      "description": "Legacy MSN Sports app",
+      "category": "News & weather",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.BingFoodAndDrink",
+      "label": "Food & Drink (legacy)",
+      "description": "Legacy MSN Food & Drink app",
+      "category": "News & weather",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.GetHelp",
+      "label": "Get Help",
+      "description": "Support and tips app",
+      "category": "Promotions & tips",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.Getstarted",
+      "label": "Tips",
+      "description": "Windows Tips / Get Started app",
+      "category": "Promotions & tips",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.WindowsFeedbackHub",
+      "label": "Feedback Hub",
+      "description": "Windows Feedback Hub",
+      "category": "Promotions & tips",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.MicrosoftSolitaireCollection",
+      "label": "Solitaire Collection",
+      "description": "Microsoft Solitaire Collection game",
+      "category": "Games & mixed reality",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.MixedReality.Portal",
+      "label": "Mixed Reality Portal",
+      "description": "Windows Mixed Reality portal",
+      "category": "Games & mixed reality",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.Microsoft3DViewer",
+      "label": "3D Viewer",
+      "description": "3D Viewer app",
+      "category": "Games & mixed reality",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.Print3D",
+      "label": "Print 3D",
+      "description": "3D printing helper app",
+      "category": "Games & mixed reality",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.People",
+      "label": "People",
+      "description": "People contacts app",
+      "category": "Social & communications",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.SkypeApp",
+      "label": "Skype",
+      "description": "Skype consumer messaging app",
+      "category": "Social & communications",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.ZuneMusic",
+      "label": "Media Player (legacy)",
+      "description": "Legacy Groove / Media Player app",
+      "category": "Media",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.ZuneVideo",
+      "label": "Movies & TV",
+      "description": "Movies & TV store app",
+      "category": "Media",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Clipchamp.Clipchamp",
+      "label": "Clipchamp",
+      "description": "Clipchamp video editor",
+      "category": "Media",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.549981C3F5F10",
+      "label": "Cortana",
+      "description": "Cortana app package",
+      "category": "Assistant",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.Copilot",
+      "label": "Copilot",
+      "description": "Windows Copilot app",
+      "category": "Assistant",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.MicrosoftOfficeHub",
+      "label": "Microsoft 365 Hub",
+      "description": "Microsoft 365 / Office Hub app",
+      "category": "Productivity",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.OutlookForWindows",
+      "label": "Outlook for Windows",
+      "description": "New Outlook mail app",
+      "category": "Productivity",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.Todos",
+      "label": "Microsoft To Do",
+      "description": "Microsoft To Do task app",
+      "category": "Productivity",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.PowerAutomateDesktop",
+      "label": "Power Automate Desktop",
+      "description": "Power Automate Desktop app",
+      "category": "Productivity",
+      "profiles": ["Safe", "Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.WindowsCamera",
+      "label": "Camera",
+      "description": "Windows Camera app",
+      "category": "Optional Windows apps",
+      "profiles": ["Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.MicrosoftStickyNotes",
+      "label": "Sticky Notes",
+      "description": "Microsoft Sticky Notes app",
+      "category": "Optional Windows apps",
+      "profiles": ["Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.YourPhone",
+      "label": "Phone Link",
+      "description": "Phone Link (Your Phone) app",
+      "category": "Optional Windows apps",
+      "profiles": ["Extended"],
+      "removeProvisioned": true
+    },
+    {
+      "id": "Microsoft.WindowsSoundRecorder",
+      "label": "Sound Recorder",
+      "description": "Windows Sound Recorder app",
+      "category": "Optional Windows apps",
+      "profiles": ["Extended"],
+      "removeProvisioned": true
+    }
+  ]
+}
