@@ -1,6 +1,7 @@
-# Never commit personal logs or machine-specific registry backups
+# Never commit personal logs, cached downloads, or machine-specific registry backups
 Logs/
 Backups/
+Cache/
 *.log
 *.reg
 
