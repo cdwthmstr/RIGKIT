@@ -25,7 +25,7 @@ No installer, no dependencies, no telemetry.
 
 <a href="assets/readme/hub-hero.png"><img src="assets/readme/hub-hero.png" alt="RIGKIT v4.0.0 main hub on a Windows PC showing six modules: System and Diagnostics, GPU Tweaks and Low-Spec, Cleaner and Organizer, Backup and Safety Vault, Network and Ping Center, and System Health and Tools, with a side card summarizing the whole toolkit." width="1000" /></a>
 
-<sub>The RIGKIT v4.0.0 main hub on a real PC, showing the original six modules. The Unreleased branch adds module 7, Debloat &amp; Apps. One console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
+<sub>The RIGKIT v4.0.0 main hub on a real PC, showing the original six modules. The Unreleased branch adds module 7, Debloat &amp; Apps, and the experimental DXVK Wrapper entry inside module 2. One console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
 
 </div>
 
@@ -33,7 +33,7 @@ No installer, no dependencies, no telemetry.
 
 Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and pick from seven modules: **System & Diagnostics**, **GPU Tweaks & Low-Spec**, **Cleaner & Organizer**, **Backup & Safety Vault**, **Network & Ping Center**, **System Health & Tools**, and **Debloat & Apps**. Each one opens a live dashboard header with real numbers from your PC, then an arrow-key menu with hotkeys, `/` search, and plain-language descriptions.
 
-The **Unreleased** branch adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** inside module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and release links still point to the published **v4.0.0** release. Nothing in the Unreleased notes is a new tagged release yet.
+The **Unreleased** branch adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** and the experimental **DXVK Wrapper** inside module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and release links still point to the published **v4.0.0** release. Nothing in the Unreleased notes is a new tagged release yet.
 
 The flagship inside module 2 is **Low-Spec Mode**, rebuilt in v4.0.0 to work on any GPU vendor. It reads your real CPU, RAM, disk, GPU class, and VRAM, turns those facts into a **0-100 hardware score**, and recommends one of four tiers from plain config files. Every tier is previewed before it runs, every registry and power-plan change is snapshotted first, and `[U] Undo Last Apply` restores the previous state. Temp and shader cache cleanup is the only action that cannot be undone, and the preview says so before you confirm.
 
@@ -65,9 +65,10 @@ Windows 10 or Windows 11 with the built-in **Windows PowerShell 5.1**. No instal
 ```powershell
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Help
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect
+powershell -ExecutionPolicy Bypass -File RigKit.ps1 -GameScan "C:\Path\To\Game"
 ```
 
-The first prints every flag. The second prints a read-only hardware report and capability map for your PC.
+The first prints every flag. The second prints a read-only hardware report and capability map for your PC. The third is an optional read-only DXVK game scan for a game `.exe` or folder; add `-Json` for machine-readable output. None of these flags install anything or require elevation.
 
 ## Toolkit tour
 
@@ -83,7 +84,7 @@ Module `[1]` opens with a live snapshot header: CPU load, RAM usage, uptime, act
 
 <a href="assets/readme/low-spec.png"><img src="assets/readme/low-spec.png" alt="RIGKIT Low-Spec Mode console on a Windows PC with a Ryzen 5 5600G, 31.4 GB RAM, NVMe disk, and integrated Radeon graphics. The hardware score is 65 out of 100 with RAM +58, CPU +22, Disk +4, and GPU +4. The recommended tier is Tier 4 - Full." width="860" /></a>
 
-Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[P]` opens **GPU / Performance Tweaks**, a config-driven list loaded from `Config\LowSpec\gpu-tweaks.json` and filtered by detected GPU vendor and Low-Spec tier. It supports dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
+Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[P]` opens **GPU / Performance Tweaks**, a config-driven list loaded from `Config\LowSpec\gpu-tweaks.json` and filtered by detected GPU vendor and Low-Spec tier. It supports dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply. `[D]` opens the experimental **DXVK Wrapper** page for per-game DX9, DX10, and DX11 wrappers with pinned official packages, preview, cache, and restore. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
 
 ### Cleaner & Organizer
 
@@ -327,6 +328,20 @@ The classic Levels 1-6 `LodAdj` profiles live behind `[A] AMD UMD Profiles` in t
 
 AMD UMD page keys: `[1]` Level 1 - Light Potato, `[H]` Level 1.5 - Hybrid Balance, `[2]` Level 2 - Soft Clay, `[3]` Level 3 - Medium Clay, `[4]` Level 4 - Heavy Clay, `[5]` Level 5 - Full Clay, `[6]` Level 6 - Max Potato, `[V]` View Live Registry Diff, `[R]` Reset to Stock Default, `[B]` Back to GPU Tweaks.
 
+## DXVK Wrapper (Experimental)
+
+`[2]` GPU Tweaks > `[D]` DXVK Wrapper (Experimental) is a native, config-driven per-game wrapper installer for Direct3D 9, Direct3D 10, and Direct3D 11 games. It is not bundled in the repository and it never downloads anything unless you explicitly consent. `Config/Dxvk/dxvk-packages.json` pins official `doitsujin/dxvk` GitHub releases `3.2.1`, `2.7.1`, and `2.6.2` with their SHA256 hashes and Vulkan requirements. RIGKIT probes the Vulkan device read-only and selects the highest compatible pinned package. On this PC, Vulkan 1.3.260 without `VK_KHR_maintenance5` selects DXVK `2.6.2`.
+
+**Scope:** only DX9, DX10, and DX11 are supported. DX12 executables are detected and shown with a clear unsupported warning. RIGKIT does not use or download VKD3D-Proton. Wrapper DLLs are placed only in the selected game's own folder, never in `System32`, `SysWOW64`, or the Windows folder.
+
+**Discovery:** `[1] Scan Games (Automatic)` reads Steam library VDF files, Epic manifests, GOG registry entries, and running processes. `[2] Manual Target` accepts an `.exe` or folder path, with optional file or folder pickers. PE import parsing checks architecture plus `d3d9.dll`, `d3d10core.dll`, `d3d10.dll`, `d3d11.dll`, `d3d12.dll`, and `dxgi.dll`, with a bounded string fallback. Bootstrap launchers are skipped in favor of the real renderer when possible. The same scan is available read-only from the CLI with `-GameScan [path]` and `-GameScan [path] -Json`.
+
+**Preview, cache, and install:** Every install runs a read-only preview first. Download happens only after typing `YES` for the pinned official release URL, and the archive is SHA256 verified before extraction. Packages are cached under `Cache\Dxvk\<version>` with x64 and x32 DLLs, per-file hashes in `package.json`, and the official zlib/libpng license notice copied from `Config\Dxvk\DXVK-LICENSE.txt`. Once cached, installs work offline. Existing `d3d9.dll`, `d3d10core.dll`, `d3d11.dll`, `dxgi.dll`, or `dxvk.conf` files are refused by default. Explicit `OVERWRITE` approval backs up originals under `Backups\Dxvk\` before writing. Installing the selected target requires typing `DXVK`.
+
+**Restore and risks:** Each install writes `Backups\Dxvk\<game>_<timestamp>.json`. `[5] Installed Wrappers & Restore` previews the manifest and requires typed `RESTORE`. Uninstall removes or restores only files recorded in the RIGKIT manifest inside the game folder. It leaves unrelated DLLs, including a revival or mod `version.dll`, untouched. DXVK on Windows is experimental and not officially supported by the DXVK project. Overlays can conflict, borderless or windowed fullscreen is preferred, anti-cheat and online policies may be affected, and fan launchers or game updates may replace or wipe wrapper files. Texture LOD bias stays at the DXVK default `0.0`. RIGKIT applies no blur presets, adds no clay or potato LOD presets, and promises no FPS gain.
+
+The first planned manual experiment target is the FL84 Reborn PC test copy. Its renderer is the x64 DX11 `SolarlandClient-Win64-Shipping.exe` under `launcher-data\game copy\WindowsClient\Solarland\Binaries\Win64`, and the revival's existing `version.dll` is left untouched. Nothing is installed by the repository, by `-GameScan`, or by a preview.
+
 ## Also in the box
 
 ### Main menu map
@@ -334,7 +349,7 @@ AMD UMD page keys: `[1]` Level 1 - Light Potato, `[H]` Level 1.5 - Hybrid Balanc
 | Key | Menu | What is inside |
 |---|---|---|
 | `1` | **System & Diagnostics** | Live snapshot header, `[M]` 1s live monitor, `[I]` full system info, `[P]` top processes, `[U]` uptime and RAM, `[G]` GPU and driver diagnostics, `[R]` refresh, `[E]` export report |
-| `2` | **GPU Tweaks & Low-Spec** | `[L]` Low-Spec Mode for every GPU, `[P]` config-driven GPU / Performance Tweaks, `[A]` AMD UMD Profiles for AMD with a `\UMD` slot, `[B]` back to hub |
+| `2` | **GPU Tweaks & Low-Spec** | `[L]` Low-Spec Mode for every GPU, `[P]` config-driven GPU / Performance Tweaks, `[D]` experimental DXVK Wrapper for DX9-DX11 games, `[A]` AMD UMD Profiles for AMD with a `\UMD` slot, `[B]` back to hub |
 | `3` | **Cleaner & Organizer** | Safe temp, D3D, shader, and thumbnail cache clean, Recycle Bin, Windows Update cache, Downloads organizer |
 | `4` | **Backup & Safety Vault** | Driver and registry sanity check, timestamped `.reg` backup, system restore point, view and restore backups, activity logs |
 | `5` | **Network & Ping Center** | Five submenus: Ping & Trace, Ports & HTTP, DNS & DHCP, Adapters & Routing, Diagnostics & Calculators, plus the read-only health card, speed test, subnet calculator, offline MAC lookup, and cheatsheet |
@@ -356,6 +371,7 @@ Theme (`Default` or `Amber`), finish sound, clipboard copy, battery report, and 
 | `Modules/LowSpec/GpuTweaks.ps1` | Config loader, vendor and tier filtering, preview suggestions, and menu for GPU / Performance Tweaks |
 | `Modules/NetworkTools.ps1` | Network helpers: batch TCP probe, async batch ping, live traceroute, custom DNS lookup, leak/resolver check, HTTP/HTTPS probe, MTU discovery, ARP and routing view, subnet calculator, offline MAC lookup, DHCP preview/release/renew, gateway admin URL |
 | `Modules/Debloat/Debloat.ps1` | Native Debloat & Apps engine: config validation, protected-pattern guard, installed and provisioned package plan, preview, typed `REMOVE` apply gate, manifest, removal log |
+| `Modules/Dxvk/Dxvk.ps1` | Experimental DXVK Wrapper: Vulkan probe, pinned package selection, SHA256 cache, PE import scanner, Steam/Epic/GOG/process/manual discovery, read-only `-GameScan`, preview, typed install, backup manifest, restore and uninstall |
 | `Modules/NetworkHealth.ps1` | PASS/FAIL Network Health Card, Wi-Fi link quality, proxy check, Cloudflare download speed test |
 | `Modules/RepairRunner.ps1` | Guided DISM then SFC repair with dry-run default and `-Execute` guard, event error summary, startup and service health |
 | `Modules/DiskAndSystem.ps1` | Disk health with 85% warning, network deep snapshot, safe temp and shader cache cleanup |
@@ -368,6 +384,8 @@ Theme (`Default` or `Amber`), finish sound, clipboard copy, battery report, and 
 | `Config/LowSpec/gpu-tweaks.json` | Config-driven GPU / Performance Tweaks entries with vendor, tier, registry or `actionRef` data |
 | `Config/oui-vendors.json` | Offline curated OUI prefix table for MAC vendor lookup (subset of IEEE registry, no API call) |
 | `Config/Debloat/debloat.json` | Exact Appx allowlist, Safe and Extended profiles, and protected system patterns |
+| `Config/Dxvk/dxvk-packages.json` | Pinned official `doitsujin/dxvk` releases `3.2.1`, `2.7.1`, and `2.6.2` with URLs, SHA256 hashes, Vulkan requirements, and LOD `0.0` policy |
+| `Config/Dxvk/DXVK-LICENSE.txt` | Official DXVK zlib/libpng license notice copied into verified cache packages and install metadata |
 
 ### CLI and automation
 
@@ -377,6 +395,8 @@ CLI flags never request elevation and never change the terminal size. Flags can 
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Help
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect        # hardware report + capability map
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect -Json  # machine-readable JSON
+powershell -ExecutionPolicy Bypass -File RigKit.ps1 -GameScan "C:\Path\To\Game"        # read-only DXVK target scan
+powershell -ExecutionPolicy Bypass -File RigKit.ps1 -GameScan "C:\Path\To\Game\game.exe" -Json
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Health        # full health check
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -NetTest       # network PASS/FAIL card
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Export        # save redacted report to Logs\
@@ -387,7 +407,8 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -History       # last 20 act
 |---|---|
 | `-Help` | Show command-line help and attribution |
 | `-Detect` | Hardware detection report and capability map for any vendor |
-| `-Json` | With `-Detect`: machine-readable JSON for GUIs, dashboards, or scripts |
+| `-GameScan [path]` | Read-only DXVK scan of an optional game `.exe` or folder; without a path it scans Steam, Epic, GOG, and running processes |
+| `-Json` | With `-Detect` or `-GameScan`: machine-readable JSON for GUIs, dashboards, or scripts |
 | `-Health` | Full health check across modules |
 | `-NetTest` | Network PASS/FAIL card with adapter, gateway, ping, DNS, and TCP checks |
 | `-Export` | Save the redacted report to `Logs\` (combine with `-Health` or `-NetTest`) |
@@ -396,17 +417,18 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -History       # last 20 act
 ## Safety and privacy
 
 - Network-changing actions require typed `YES` or a dry-run preview. DNS switcher, adapter restart, deep reset, and DHCP release/renew all ask for typed `YES`; the gateway admin page asks `Y/N` before opening a validated URL. Debloat & Apps requires typed `REMOVE` after a preview. Tier 1 - Aggressive requires typing `AGGRESSIVE`.
-- Registry changes are snapshotted before writing. Low-Spec Mode and GPU / Performance Tweaks write `Backups\LowSpec_<timestamp>.json`; privacy toggles and display backups write `.reg` or JSON files to `Backups\`. Debloat writes `Backups\Debloat_<timestamp>.json` and logs each result to `Logs\debloat.log`.
-- `Logs/` and `Backups/` are git-ignored and never committed. Keep them private because they can contain machine-specific data.
-- No telemetry and no cloud uploads. Network tools only contact the hosts you run them against; the read-only DNS leak/resolver check sends DNS queries to the public resolver echo endpoints `whoami.akamai.net` and `o-o.myaddr.l.google.com` only when you run it, and MAC vendor lookup uses the offline `Config\oui-vendors.json` table. `-Export` reports are redacted locally for MAC addresses, IPv4 and IPv6 addresses, username, computer name, and user paths.
-- Low-Spec Mode and GPU / Performance Tweaks never write GPU driver registry keys. Brand names are used only to describe hardware compatibility. No vendor SDKs, DLLs, or binaries are bundled.
+- Registry changes are snapshotted before writing. Low-Spec Mode and GPU / Performance Tweaks write `Backups\LowSpec_<timestamp>.json`; privacy toggles and display backups write `.reg` or JSON files to `Backups\`. Debloat writes `Backups\Debloat_<timestamp>.json` and logs each result to `Logs\debloat.log`. DXVK Wrapper writes `Backups\Dxvk\<game>_<timestamp>.json`, stores overwritten originals under `Backups\Dxvk\`, and logs to `Logs\dxvk.log`.
+- `Logs/`, `Backups/`, and `Cache/` are git-ignored and never committed. Keep them private because they can contain machine-specific data or downloaded packages.
+- No telemetry and no cloud uploads. Network tools only contact the hosts you run them against; the read-only DNS leak/resolver check sends DNS queries to the public resolver echo endpoints `whoami.akamai.net` and `o-o.myaddr.l.google.com` only when you run it, and MAC vendor lookup uses the offline `Config\oui-vendors.json` table. `-Export` reports are redacted locally for MAC addresses, IPv4 and IPv6 addresses, username, computer name, and user paths. DXVK Wrapper downloads only official `doitsujin/dxvk` GitHub release assets after typed `YES` consent, never automatically, and `-GameScan` is read-only.
+- Low-Spec Mode and GPU / Performance Tweaks never write GPU driver registry keys. Brand names are used only to describe hardware compatibility. No vendor SDKs, DLLs, or binaries are bundled. DXVK DLLs are downloaded separately from pinned official releases only when you consent.
 - Debloat & Apps is a native RIGKIT module, not a remote WinUtil wrapper. Only exact package IDs in the allowlist can be removed, protected patterns always win, and the apply engine refuses to run without its explicit `-Approved` gate.
+- DXVK Wrapper is limited to Direct3D 9, Direct3D 10, and Direct3D 11. DX12 targets are detected and refused with a warning; VKD3D-Proton is not used. Wrapper files are placed per game only and never written to `System32`, `SysWOW64`, or `Windows`. Existing wrapper files are refused unless you type `OVERWRITE`, and installs require typed `DXVK` confirmation after a read-only preview. Restore requires typed `RESTORE` and removes or restores only files recorded in the RIGKIT manifest.
 - Temp and shader cache cleanup is the only Low-Spec action that is not reversible. The preview shows folder sizes before anything is deleted. Removed Store apps can be reinstalled from Microsoft Store if needed.
 
 ## FAQ
 
 **Does RIGKIT need Administrator rights?**
-Menu mode self-elevates because registry backups, restore points, power plan changes, HAGS (`HKLM`), and repair tools need it. CLI information flags such as `-Help`, `-Detect`, `-Detect -Json`, `-Health`, `-NetTest`, and `-History` do not elevate.
+Menu mode self-elevates because registry backups, restore points, power plan changes, HAGS (`HKLM`), and repair tools need it. CLI information flags such as `-Help`, `-Detect`, `-Detect -Json`, `-GameScan`, `-GameScan <path> -Json`, `-Health`, `-NetTest`, and `-History` do not elevate.
 
 **Does it work on NVIDIA and Intel PCs?**
 Yes. Diagnostics, cleaner, vault, network tools, health modules, Low-Spec Mode, and GPU / Performance Tweaks are vendor-neutral. The AMD and NVIDIA preset entries in `gpu-tweaks.json` only set Windows scheduling values, not driver keys. Only the AMD UMD profile page is AMD-only, and it explains itself on other vendors instead of writing anything.
@@ -435,17 +457,24 @@ No. It is a read-only resolver diagnostic: it lists adapter DNS servers, classif
 **Is MAC vendor lookup online?**
 No. It uses the offline curated table in `Config\oui-vendors.json`, which is a subset of common prefixes rather than the full IEEE registry. Add your own 6-hex-digit OUI prefixes there if you need more.
 
+**Does DXVK Wrapper download or install anything automatically?**
+No. `-GameScan`, automatic game discovery, and the install preview are read-only. DXVK is downloaded only after you type `YES` for the pinned official release URL, the archive is SHA256 verified and cached under `Cache\Dxvk\<version>`, and installation still requires typing `DXVK`. Once a package is cached, installs work offline. It is experimental on Windows and supports only DX9, DX10, and DX11; DX12 targets receive an unsupported warning and no VKD3D-Proton is used.
+
+**Does DXVK Wrapper modify system folders or other DLLs?**
+No. DLLs and optional `dxvk.conf` are written only inside the selected game folder. RIGKIT never writes DXVK files to `System32`, `SysWOW64`, or `Windows`. Existing `d3d9.dll`, `d3d10core.dll`, `d3d11.dll`, `dxgi.dll`, or `dxvk.conf` files are refused unless you explicitly approve `OVERWRITE`; originals are backed up first. Uninstall removes or restores only files recorded in the RIGKIT manifest, so unrelated files such as an existing `version.dll` stay untouched. Risks include overlay conflicts, anti-cheat or online policy effects, and fan launchers or updates replacing wrapper files. Borderless or windowed fullscreen is preferred.
+
 **The layout looks cramped or cut off on my display. Can I resize the window?**
 Yes. RIGKIT keeps its window resize frame even with the title bar removed, so drag any window edge or corner to resize it. This is handy on laptops or high display scaling where the default console grid feels too tight. Window resizing works the same way inside Windows Terminal.
 
 ## Documentation
 
-- [CHANGELOG.md](CHANGELOG.md): release history, the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4, and the Unreleased notes for GPU / Performance Tweaks, expanded network workbenches, and Debloat & Apps.
+- [CHANGELOG.md](CHANGELOG.md): release history, the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4, and the Unreleased notes for GPU / Performance Tweaks, DXVK Wrapper, expanded network workbenches, and Debloat & Apps.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to test, what to include in hardware reports, and the pull request checklist.
 - [SECURITY.md](SECURITY.md): how to report a security issue and what to keep out of public logs.
-- [LICENSE](LICENSE): MIT license text.
+- [LICENSE](LICENSE): MIT license text for RIGKIT.
 - `Config/LowSpec/scoring.json`, `Config/LowSpec/tier-*.json`, and `Config/LowSpec/gpu-tweaks.json`: the live scoring, tier, and GPU tweak configuration.
 - `Config/Debloat/debloat.json` and `Config/oui-vendors.json`: the Debloat allowlist and profiles, plus the offline OUI vendor table.
+- `Config/Dxvk/dxvk-packages.json` and `Config/Dxvk/DXVK-LICENSE.txt`: pinned official DXVK package metadata and the official zlib/libpng license notice. DXVK is not bundled; the license notice is copied into verified cache packages and recorded with installs.
 
 Project layout:
 
@@ -460,6 +489,8 @@ RIGKIT/
 |-- Modules/
 |   |-- Debloat/
 |   |   `-- Debloat.ps1        native Appx allowlist remover, preview, manifest, log
+|   |-- Dxvk/
+|   |   `-- Dxvk.ps1           experimental DX9-DX11 wrapper, scanner, cache, preview, restore
 |   |-- LowSpec/
 |   |   |-- LowSpec.ps1        scoring, tiers, preview, apply, undo, guide
 |   |   |-- GpuTweaks.ps1      config-driven GPU / Performance Tweaks
@@ -482,6 +513,9 @@ RIGKIT/
 |   |-- oui-vendors.json
 |   |-- Debloat/
 |   |   `-- debloat.json
+|   |-- Dxvk/
+|   |   |-- dxvk-packages.json  pinned official releases, SHA256 hashes, Vulkan requirements
+|   |   `-- DXVK-LICENSE.txt     official zlib/libpng license notice
 |   `-- LowSpec/
 |       |-- scoring.json
 |       |-- gpu-tweaks.json
@@ -493,6 +527,7 @@ RIGKIT/
 |   |-- logo.png               RIGKIT block logo
 |   `-- readme/                hub hero and module showcase screenshots
 |-- Backups/                   git-ignored undo snapshots, backups, restore copies
+|-- Cache/                     git-ignored downloaded DXVK package cache
 |-- Logs/                      git-ignored activity log and exported reports
 |-- CHANGELOG.md
 |-- CONTRIBUTING.md
@@ -527,6 +562,8 @@ Pattern sources and inspiration (MIT-licensed projects):
 
 ## License
 
-[MIT](LICENSE)
+RIGKIT is released under the [MIT License](LICENSE).
 
 Copyright (c) 2026 Master J.
+
+DXVK is a separate project by Philip Rebohle, Joshua Ashton, Robin Kertels, Jeffrey Ellison, and contributors. RIGKIT bundles no DXVK binaries. The official DXVK packages downloaded with your consent remain under the zlib/libpng license, and its notice is kept in `Config/Dxvk/DXVK-LICENSE.txt` and inside each verified cache package. See the [DXVK project](https://github.com/doitsujin/dxvk) for upstream source and license terms.
