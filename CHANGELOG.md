@@ -22,12 +22,13 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 ### Fixed
 
 - DXVK Wrapper keeps the manually selected game target for the current RIGKIT session instead of resetting it after returning from GPU Tweaks, and makes the `[4]` install and download trigger explicit.
+- DXVK Wrapper adds an optional `[L] Texture LOD Bias` menu and `dxvk.conf` generation for `d3d11.samplerLodBias` and `d3d9.samplerLodBias` from `0.0` to `+1.0`, defaulting to `0.0` with no override. The value is previewed, recorded in the install manifest, and shown in restore previews so DX11 games can reduce texture detail through DXVK where AMD `LodAdj` does not apply.
 
 ### Safety
 
 - Debloat apply requires an explicit `-Approved` switch plus a valid preview plan, re-validates every target against the allowlist and protected patterns, and refuses protected or non-allowlisted package IDs.
 - The DNS leak/resolver check is read-only and only sends DNS queries to `whoami.akamai.net` and `o-o.myaddr.l.google.com` when the user runs it. MAC vendor lookup uses the offline OUI table and never contacts an API.
-- DXVK Wrapper is limited to DX9, DX10, and DX11; DX12 targets are refused with a warning and VKD3D-Proton is not used. Downloads require explicit typed `YES` consent, only official pinned GitHub releases are accepted, archives and cached files are SHA256 verified, and installs require typed `DXVK` after preview. Existing wrapper files are refused unless `OVERWRITE` is typed, originals are backed up first, and files are written only inside the selected game folder, never to `System32`, `SysWOW64`, or `Windows`. Restore requires typed `RESTORE` and removes or restores only RIGKIT-recorded files. LOD bias stays at the DXVK default `0.0` with no blur presets or FPS promises, and `Cache/` is git-ignored.
+- DXVK Wrapper is limited to DX9, DX10, and DX11; DX12 targets are refused with a warning and VKD3D-Proton is not used. Downloads require explicit typed `YES` consent, only official pinned GitHub releases are accepted, archives and cached files are SHA256 verified, and installs require typed `DXVK` after preview. Existing wrapper files are refused unless `OVERWRITE` is typed, originals are backed up first, and files are written only inside the selected game folder, never to `System32`, `SysWOW64`, or `Windows`. Restore requires typed `RESTORE` and removes or restores only RIGKIT-recorded files. Optional DXVK texture LOD bias is limited to `0.0` through `+1.0` (DXVK default `0.0`, no override written at `0.0`), is recorded in the manifest, and makes no FPS promise; `Cache/` is git-ignored.
 - Existing Low-Spec guarantees remain: vendor-neutral Windows-level tweaks only, HAGS default-No double confirmation, Tier 1 `AGGRESSIVE` confirmation, snapshot and undo, and AMD UMD profiles gated to AMD `\UMD` slots.
 
 ## [4.0.0] - 2026-12-28

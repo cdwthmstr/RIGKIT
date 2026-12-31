@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Pinned DXVK packages for the experimental RIGKIT DXVK Wrapper. Official doitsujin/dxvk GitHub releases only. Each archive is SHA256 pinned and cached locally before use. Compatibility is selected from the detected Vulkan device API and required extensions. LOD bias remains the DXVK default 0.0; this config has no blur presets and does not enable clay effects.",
+  "description": "Pinned DXVK packages for the experimental RIGKIT DXVK Wrapper. Official doitsujin/dxvk GitHub releases only. Each archive is SHA256 pinned and cached locally before use. Compatibility is selected from the detected Vulkan device API and required extensions. Optional texture LOD bias is generated per game in dxvk.conf from 0.0 to 1.0 and defaults to 0.0 with no override; RIGKIT applies no blur or clay-potato presets.",
   "license": {
     "name": "DXVK",
     "spdx": "Zlib",
