@@ -1160,13 +1160,13 @@ function Show-GpuTweaksMenu {
         $header = {
             Show-GpuTweaksBanner
             Write-Host "  ${slv}GPU:$rst ${wht}$gpuName$rst $vendorTag ${gry}[$slotLabel]$rst   ${slv}Status:$rst ${yel}$amdState$rst"
-            Write-Host "  ${gry}Pages: Low-Spec + GPU Tweaks work on every GPU; AMD UMD is Radeon-only; DXVK Color LOD Lab is experimental DX9-DX11.$rst"
+            Write-Host "  ${gry}Pages: Low-Spec + GPU Tweaks work on every GPU; AMD UMD is Radeon-only; DXVK Wrapper is experimental DX9-DX11.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = 'L'; Label = 'Low-Spec Mode (All GPUs)';   Color = $grn; Desc = 'Windows-level tweaks, tiers, preview diff & undo' },
             @{ Key = 'P'; Label = 'GPU / Performance Tweaks';   Color = $cyn; Desc = 'Config-driven tweaks matched to GPU vendor + tier' },
-            @{ Key = 'D'; Label = 'DXVK Color LOD Lab (Experimental)'; Color = $cyn; Desc = 'DX9-DX11 only: pinned DXVK, preview, Color LOD Lab, restore' },
+            @{ Key = 'D'; Label = 'DXVK Wrapper (Experimental)'; Color = $cyn; Desc = 'DX9-DX11 only: pinned official packages, preview, cache, restore' },
             @{ Key = 'A'; Label = 'AMD UMD Profiles (AMD only)'; Color = $(if ($gpuMatched) { $yel } else { $gry }); Desc = $(if ($gpuMatched) { 'LodAdj levels 1-6, Hybrid, diff & reset (Radeon)' } else { "Not available on $gpuVendor - read-only / N/A" }) },
             @{ Key = 'B'; Label = 'Back to Hub';                Color = $gry; Desc = 'Return to RIGKIT main menu' }
         )
