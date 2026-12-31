@@ -1785,7 +1785,7 @@ function Get-DxvkConfigFileContent {
     $lod = ConvertTo-DxvkLodBiasValue -Value $LodBias
     $lodText = Format-DxvkLodBiasValue -Value $lod
     $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add('# RIGKIT DXVK Wrapper (Experimental) - generated per game')
+    $lines.Add('# RIGKIT Color LOD Lab (Experimental) - generated per game')
     if ($lod -gt 0) {
         $lines.Add("# Optional DXVK texture LOD bias: +$lodText. Positive values reduce texture detail.")
         $lines.Add('# DXVK supported range is -2.0 to 1.0. RIGKIT limits this setting to 0.0 to +1.0.')
@@ -2650,7 +2650,7 @@ function Format-DxvkProbeReport {
 
 function Get-DxvkInfoLines {
     return @(
-        'RIGKIT DXVK Wrapper (Experimental)',
+        'RIGKIT Color LOD Lab (Experimental) - DXVK Wrapper',
         '',
         'Scope: Direct3D 9, Direct3D 10, and Direct3D 11 only.',
         'DX12 is detected and shown with a clear unsupported warning. RIGKIT never uses VKD3D-Proton.',
@@ -2662,7 +2662,8 @@ function Get-DxvkInfoLines {
         'Manifests are stored in Backups\Dxvk\<game>_<timestamp>.json and are restored with typed RESTORE.',
         'Restore removes or restores only files recorded in the RIGKIT manifest and only inside the game folder.',
         'RIGKIT never writes DXVK files to System32, SysWOW64, or the Windows folder.',
-        'Texture LOD bias default 0.0. Optional [L] writes DXVK samplerLodBias from 0.0 to +1.0 in dxvk.conf.',
+        'Color LOD Lab [L]: DXVK samplerLodBias default 0.0, optional 0.0 to +1.0 in dxvk.conf.',
+        'Known issue: high LOD bias can cause color artifacts, observed in FL84 Reborn at +1.00.',
         'DXVK LOD bias is not AMD LodAdj, results vary by game, and no FPS gain is promised.',
         'DXVK on Windows is experimental and not officially supported by DXVK.',
         'Overlays can conflict, borderless fullscreen is preferred, anti-cheat or online policies may be affected,',
@@ -2795,10 +2796,11 @@ function Show-DxvkLodBiasMenu {
         )
         $header = {
             Show-DxvkBanner
-            Write-Host "  ${cyn}:: DXVK TEXTURE LOD BIAS ::$rst   ${gry}Applied through generated dxvk.conf$rst"
+            Write-Host "  ${cyn}:: COLOR LOD LAB (EXPERIMENTAL) ::$rst   ${gry}Applied through generated dxvk.conf$rst"
             Write-Host "  ${slv}Current:$rst ${wht}$currentDisplay$rst   ${slv}Next install:$rst ${wht}$current$rst"
             Write-Host "  ${gry}Positive values reduce texture detail. DXVK range -2.0 to 1.0; RIGKIT offers 0.0 to +1.0.$rst"
             Write-Host "  ${gry}DX9 uses d3d9.samplerLodBias; DX10/11 use d3d11.samplerLodBias. Not AMD LodAdj.$rst"
+            Write-Host "  ${yel}Known issue:$rst ${gry}high LOD bias caused color artifacts in FL84 Reborn testing.$rst"
             Write-Host "  ${gry}Changes apply to the next preview/install. Restore an active wrapper before changing its bias.$rst"
             Write-Host ''
         }
@@ -2835,21 +2837,21 @@ function Show-DxvkMenu {
         $lodDisplayText = Get-DxvkLodBiasDisplay -Value ([decimal]$script:DxvkLodBias)
         $header = {
             Show-DxvkBanner
-            Write-Host "  ${cyn}:: DXVK WRAPPER (EXPERIMENTAL) ::$rst   ${gry}DX9 / DX10 / DX11 only | Per-game DLLs | Preview first$rst"
+            Write-Host "  ${cyn}:: DXVK COLOR LOD LAB (EXPERIMENTAL) ::$rst   ${gry}DX9-DX11 | Per-game DLLs | Preview first$rst"
             Write-Host "  ${slv}Target:$rst ${wht}$targetText$rst   ${slv}Active wrappers:$rst ${yel}$activeCount$rst"
-            Write-Host "  ${slv}Texture LOD bias:$rst ${wht}$lodDisplayText$rst ${gry}(DXVK config only; [L] changes)$rst"
+            Write-Host "  ${slv}Color LOD bias:$rst ${wht}$lodDisplayText$rst ${gry}(DXVK config only; [L] changes)$rst"
             Write-Host "  ${gry}Windows support is experimental. Pinned official GitHub packages, SHA256 verified, cached on consent.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = '1'; Label = 'Scan Games (Automatic)'; Color = $cyn; Desc = 'Read-only Steam, Epic, GOG, and running process discovery' },
             @{ Key = '2'; Label = 'Manual Target (.exe or folder)'; Color = $cyn; Desc = 'Type or browse for a game executable or folder' },
-            @{ Key = 'L'; Label = "Texture LOD Bias ($lodDisplayText)"; Color = $cyn; Desc = 'Optional DXVK samplerLodBias 0.0 to +1.0 for next install' },
+            @{ Key = 'L'; Label = "Color LOD Lab ($lodDisplayText)"; Color = $cyn; Desc = 'Experimental DXVK samplerLodBias 0.0 to +1.0; color risk' },
             @{ Key = '3'; Label = 'Preview Install (Selected Game)'; Color = $grn; Desc = 'Read-only: files, cache, conflicts, blockers, warnings' },
             @{ Key = '4'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, YES download consent, typed DXVK, then install' },
             @{ Key = '5'; Label = 'Installed Wrappers & Restore...'; Color = $yel; Desc = 'List manifests, preview, type RESTORE to uninstall' },
             @{ Key = '6'; Label = 'Vulkan Probe & Package Status'; Color = $cyn; Desc = 'Read-only device capabilities and pinned DXVK matching' },
-            @{ Key = '7'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'DX9-DX11 only, no VKD3D, optional LOD bias, experimental notes' },
+            @{ Key = '7'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'DX9-DX11 only, no VKD3D, Color LOD Lab experimental notes' },
             @{ Key = '8'; Label = 'View DXVK Log'; Color = $gry; Desc = 'Last 30 lines from Logs\dxvk.log' },
             @{ Key = 'B'; Label = 'Back to GPU Tweaks'; Color = $gry; Desc = 'Return to the GPU Tweaks hub' }
         )
