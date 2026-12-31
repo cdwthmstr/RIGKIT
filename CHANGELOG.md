@@ -19,6 +19,10 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 - The main hub now lists module `7` Debloat & Apps while keeping modules `1` through `6` in their existing positions. GPU Tweaks hub now includes the experimental DXVK Wrapper entry for DX9, DX10, and DX11 targets.
 - README documents the GPU tweak schema, the network submenu map, the Debloat flow, the DXVK Wrapper scope and cache flow, the updated safety rails, the updated module layout, and the DXVK CLI scan. The published `v4.0.0` release tag and release assets are unchanged.
 
+### Fixed
+
+- DXVK Wrapper keeps the manually selected game target for the current RIGKIT session instead of resetting it after returning from GPU Tweaks, and makes the `[4]` install and download trigger explicit.
+
 ### Safety
 
 - Debloat apply requires an explicit `-Approved` switch plus a valid preview plan, re-validates every target against the allowlist and protected patterns, and refuses protected or non-allowlisted package IDs.
