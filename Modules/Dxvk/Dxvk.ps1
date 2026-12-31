@@ -16,9 +16,6 @@
 if (-not $script:DxvkRoot) {
     $script:DxvkRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 }
-if (-not (Test-Path variable:script:DxvkSelectedGame)) {
-    $script:DxvkSelectedGame = $null
-}
 
 # ==============================================================================
 # Native read-only helpers (Vulkan probe and bounded PE scanner)
@@ -2698,11 +2695,12 @@ function Select-DxvkGameFromReport {
 }
 
 function Show-DxvkMenu {
+    $selectedGame = $null
     while ($true) {
         Clear-Host
         $activeManifests = @(Get-DxvkManifestList)
         $activeCount = $activeManifests.Count
-        $targetText = if ($script:DxvkSelectedGame) { "$($script:DxvkSelectedGame.name) [$($script:DxvkSelectedGame.exeName)]" } else { 'none selected' }
+        $targetText = if ($selectedGame) { "$($selectedGame.name) [$($selectedGame.exeName)]" } else { 'none selected' }
         $header = {
             Show-DxvkBanner
             Write-Host "  ${cyn}:: DXVK WRAPPER (EXPERIMENTAL) ::$rst   ${gry}DX9 / DX10 / DX11 only | Per-game DLLs | Preview first$rst"
@@ -2714,7 +2712,7 @@ function Show-DxvkMenu {
             @{ Key = '1'; Label = 'Scan Games (Automatic)'; Color = $cyn; Desc = 'Read-only Steam, Epic, GOG, and running process discovery' },
             @{ Key = '2'; Label = 'Manual Target (.exe or folder)'; Color = $cyn; Desc = 'Type or browse for a game executable or folder' },
             @{ Key = '3'; Label = 'Preview Install (Selected Game)'; Color = $grn; Desc = 'Read-only: files, cache, conflicts, blockers, warnings' },
-            @{ Key = '4'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, YES download consent, typed DXVK, then install' },
+            @{ Key = '4'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, download consent, typed DXVK, backup then install' },
             @{ Key = '5'; Label = 'Installed Wrappers & Restore...'; Color = $yel; Desc = 'List manifests, preview, type RESTORE to uninstall' },
             @{ Key = '6'; Label = 'Vulkan Probe & Package Status'; Color = $cyn; Desc = 'Read-only device capabilities and pinned DXVK matching' },
             @{ Key = '7'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'DX9-DX11 only, no VKD3D, LOD 0.0, experimental notes' },
@@ -2747,7 +2745,7 @@ function Show-DxvkMenu {
             }
             $pick = Select-DxvkGameFromReport -Report $report
             if ($pick) {
-                $script:DxvkSelectedGame = $pick
+                $selectedGame = $pick
                 Write-DxvkLog "Selected game target $($pick.exePath) from scan ($(@($pick.sources) -join ', '))"
             }
             continue
@@ -2775,19 +2773,17 @@ function Show-DxvkMenu {
                 Read-Host "  Press Enter to continue"
                 continue
             }
-            $script:DxvkSelectedGame = @($report.games)[0]
+            $selectedGame = @($report.games)[0]
             Clear-Host
             Show-DxvkBanner
             Write-Host "  ${grn}:: MANUAL TARGET SELECTED ::$rst"
             Write-DxvkLines (Format-DxvkGameScanReport -Report $report)
-            Write-Host ''
-            Write-Host "  ${gry}Next: press Enter, then [4] Install Selected Game. Download asks for YES; install asks for DXVK.$rst"
             Read-Host "  Press Enter to continue"
             continue
         }
 
         if ($opt -eq '3') {
-            if (-not $script:DxvkSelectedGame) {
+            if (-not $selectedGame) {
                 Clear-Host
                 Show-DxvkBanner
                 Write-Host "  ${yel}[NO TARGET]$rst Select a game with [1] Scan Games or [2] Manual Target first."
@@ -2796,7 +2792,7 @@ function Show-DxvkMenu {
             }
             try {
                 $probe = Get-DxvkVulkanProbe
-                $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Probe $probe
+                $plan = New-DxvkInstallPlan -Game $selectedGame -Probe $probe
             } catch {
                 Clear-Host
                 Show-DxvkBanner
@@ -2812,7 +2808,7 @@ function Show-DxvkMenu {
         }
 
         if ($opt -eq '4') {
-            if (-not $script:DxvkSelectedGame) {
+            if (-not $selectedGame) {
                 Clear-Host
                 Show-DxvkBanner
                 Write-Host "  ${yel}[NO TARGET]$rst Select a game with [1] Scan Games or [2] Manual Target first."
@@ -2821,7 +2817,7 @@ function Show-DxvkMenu {
             }
             try {
                 $probe = Get-DxvkVulkanProbe
-                $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Probe $probe
+                $plan = New-DxvkInstallPlan -Game $selectedGame -Probe $probe
             } catch {
                 Clear-Host
                 Show-DxvkBanner
@@ -2859,7 +2855,7 @@ function Show-DxvkMenu {
                     continue
                 }
                 try {
-                    $plan = New-DxvkInstallPlan -Game $script:DxvkSelectedGame -Package $plan.package -Probe $probe
+                    $plan = New-DxvkInstallPlan -Game $selectedGame -Package $plan.package -Probe $probe
                 } catch {
                     Write-Host "  ${red}[ERROR]$rst Could not refresh the plan: $($_.Exception.Message)"
                     Read-Host "  Press Enter to continue"
@@ -2894,7 +2890,7 @@ function Show-DxvkMenu {
             $installResult = Invoke-DxvkInstall -Plan $plan -Approved -ConfirmToken $confirm -AllowOverwrite:$overwriteApproved
             Write-Host ''
             if ($installResult.ok) {
-                Write-Host "  ${grn}[INSTALLED]$rst DXVK $($installResult.packageVersion) installed for $($script:DxvkSelectedGame.name)."
+                Write-Host "  ${grn}[INSTALLED]$rst DXVK $($installResult.packageVersion) installed for $($selectedGame.name)."
                 Write-Host "  ${gry}Files written: $($installResult.filesWritten) | Replaced and backed up: $($installResult.backedUp)$rst"
                 Write-Host "  ${gry}Manifest: $($installResult.manifestPath)$rst"
                 Write-Host "  ${gry}Use [5] Installed Wrappers & Restore to uninstall and restore only RIGKIT-added files.$rst"
