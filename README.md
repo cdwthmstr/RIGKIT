@@ -25,13 +25,15 @@ No installer, no dependencies, no telemetry.
 
 <a href="assets/readme/hub-hero.png"><img src="assets/readme/hub-hero.png" alt="RIGKIT v4.0.0 main hub on a Windows PC showing six modules: System and Diagnostics, GPU Tweaks and Low-Spec, Cleaner and Organizer, Backup and Safety Vault, Network and Ping Center, and System Health and Tools, with a side card summarizing the whole toolkit." width="1000" /></a>
 
-<sub>The RIGKIT main hub on a real PC. Six modules, one console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
+<sub>The RIGKIT v4.0.0 main hub on a real PC, showing the original six modules. The Unreleased branch adds module 7, Debloat &amp; Apps. One console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
 
 </div>
 
 ## What RIGKIT does
 
-Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and pick from six modules: **System & Diagnostics**, **GPU Tweaks & Low-Spec**, **Cleaner & Organizer**, **Backup & Safety Vault**, **Network & Ping Center**, and **System Health & Tools**. Each one opens a live dashboard header with real numbers from your PC, then an arrow-key menu with hotkeys, `/` search, and plain-language descriptions.
+Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and pick from seven modules: **System & Diagnostics**, **GPU Tweaks & Low-Spec**, **Cleaner & Organizer**, **Backup & Safety Vault**, **Network & Ping Center**, **System Health & Tools**, and **Debloat & Apps**. Each one opens a live dashboard header with real numbers from your PC, then an arrow-key menu with hotkeys, `/` search, and plain-language descriptions.
+
+The **Unreleased** branch adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** inside module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and release links still point to the published **v4.0.0** release. Nothing in the Unreleased notes is a new tagged release yet.
 
 The flagship inside module 2 is **Low-Spec Mode**, rebuilt in v4.0.0 to work on any GPU vendor. It reads your real CPU, RAM, disk, GPU class, and VRAM, turns those facts into a **0-100 hardware score**, and recommends one of four tiers from plain config files. Every tier is previewed before it runs, every registry and power-plan change is snapshotted first, and `[U] Undo Last Apply` restores the previous state. Temp and shader cache cleanup is the only action that cannot be undone, and the preview says so before you confirm.
 
@@ -81,7 +83,7 @@ Module `[1]` opens with a live snapshot header: CPU load, RAM usage, uptime, act
 
 <a href="assets/readme/low-spec.png"><img src="assets/readme/low-spec.png" alt="RIGKIT Low-Spec Mode console on a Windows PC with a Ryzen 5 5600G, 31.4 GB RAM, NVMe disk, and integrated Radeon graphics. The hardware score is 65 out of 100 with RAM +58, CPU +22, Disk +4, and GPU +4. The recommended tier is Tier 4 - Full." width="860" /></a>
 
-Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
+Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[P]` opens **GPU / Performance Tweaks**, a config-driven list loaded from `Config\LowSpec\gpu-tweaks.json` and filtered by detected GPU vendor and Low-Spec tier. It supports dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
 
 ### Cleaner & Organizer
 
@@ -99,7 +101,7 @@ Module `[4]` is your undo drawer. It runs a driver and registry sanity check acr
 
 <a href="assets/readme/network.png"><img src="assets/readme/network.png" alt="RIGKIT Network and Ping Center screen showing a live network header with adapter, ping, DNS, proxy, and link speed, followed by ping tests, IP info, DNS switcher, port tools, Network Health Card, Wi-Fi quality, speed test, DNS benchmark, and bounded port scanner." width="860" /></a>
 
-Module `[5]` is a full network workbench with a live status header for adapter, ping, DNS, proxy, and link speed. It covers one-click ping tests, gateway and custom host ping, IP and adapter details, DNS and ARP flush, a DNS switcher, active port checks, DNS lookup, TCP port testing, traceroute, adapter restart, Winsock reset, Network Health Card, Wi-Fi link quality, Cloudflare speed test, proxy check, deep snapshot, DNS benchmark, bounded port scanner, and a built-in cheatsheet. Read-only tools are marked `[SAFE]`, and riskier ones carry their own tags.
+Module `[5]` is a full network workbench with a live status header for adapter, ping, DNS, proxy, and link speed. The menu is grouped into five submenus. **Ping & Trace** has quick, continuous, gateway, custom host, CIDR/list batch ping, live traceroute, and MTU discovery. **Ports & HTTP** has active TCP ports, single host and port checks, batch TCP port probe, the bounded scanner, and an HTTP/HTTPS probe that reads status, redirect, server, and remote IP without downloading the body. **DNS & DHCP** has forward and reverse lookup with a custom DNS server option, DNS benchmark, read-only DNS leak/resolver check, flush DNS, the DNS switcher, DHCP lease preview, and DHCP release/renew. **Adapters & Routing** has IP summaries, ARP and routing view, flush ARP, adapter restart, a validated gateway admin page launcher, and deep reset. **Diagnostics & Calculators** has the Network Health Card, Wi-Fi quality, Cloudflare speed test, proxy check, deep snapshot, subnet and IP calculator, offline MAC vendor lookup, and the command cheatsheet. Read-only tools are marked `[SAFE]`, and riskier ones carry their own tags plus typed `YES` confirmation or a dry-run preview.
 
 ### System Health & Tools
 
@@ -107,9 +109,17 @@ Module `[5]` is a full network workbench with a live status header for adapter, 
 
 Module `[6]` bundles the daily-driver checks: `[K]` Quick Health Check across network, security, reboot, time, disk, and RAM; `[E]` Event Viewer errors for the last 24 hours; `[S]` Startup Manager with backup; `[V]` Automatic services health; `[C]` crash dumps and bugchecks; `[F]` Firewall, Secure Boot, TPM, and Defender card; `[M]` W32Time status; `[R]` guided DISM then SFC repair with a dry-run default; `[D]` disk health with an 85% warning; `[Y]` privacy quick toggles with automatic backup and undo; and `[X]` redacted report export. Press `[9]` for More Tools such as battery report, Windows Update status, theme, and finish sound.
 
+### Debloat & Apps
+
+Module `[7]` is RIGKIT's native Appx allowlist remover. It is not a wrapper around a remote WinUtil script and it never downloads or runs code from the internet. Everything is driven by `Config\Debloat\debloat.json`: an exact allowlist of package IDs, a `Safe` default profile, an optional `Extended` profile, and protected system patterns that always block removal even if someone edits the allowlist.
+
+The flow is preview first. Pick a profile and RIGKIT lists installed and provisioned packages that match, what would be removed, and what is skipped. Nothing happens until you type `REMOVE`. After confirmation the engine re-checks every target against the allowlist and protected patterns, writes a manifest to `Backups\Debloat_<timestamp>.json`, logs each result to `Logs\debloat.log`, removes current-user packages and provisioned packages when elevated, and reports removed, failed, and skipped counts. Safe keeps Store, Terminal, browsers, runtimes, security, Calculator, Notepad, Photos, and shell components. `[3]` shows the allowlist and protected patterns, `[4]` shows the recent removal log, and `[5]` shows the last manifest.
+
 ## Low-Spec Mode
 
 Low-Spec Mode is a bundle of plain **Windows-level switches**: power plan, Game DVR, Game Mode, optional HAGS, transparency and animations, background apps, and temp plus shader cache cleanup. It never touches AMD `LodAdj`, NVIDIA driver settings, or Intel graphics keys.
+
+Next to it, `[P] GPU / Performance Tweaks` is a separate config-driven page. It reads `Config\LowSpec\gpu-tweaks.json`, filters entries by detected GPU vendor and Low-Spec tier, and converts them into the same LowSpec engine actions. It has its own dry-run preview and selective apply, snapshots to `Backups\` before writing, and shares `Undo Last Apply`. After a tier recommendation, matching tweaks are listed as suggestions only and are never auto-applied. The seeded entries cover Game Mode, Game DVR off, HAGS, Shader Cache Size (4 GB), Ultimate Performance, Fullscreen Optimization FIX, and NVIDIA and AMD gaming presets. The vendor presets only set Windows MMCSS scheduling values, not NVIDIA or AMD driver keys. The config contains no Appx or app-removal entries.
 
 ### Preview first, warnings included
 
@@ -229,6 +239,40 @@ Edit a tier file to move its threshold or change its action list:
 }
 ```
 
+### GPU / Performance Tweaks config
+
+`Config/LowSpec/gpu-tweaks.json` uses the same idea for the `[P]` page. Add, remove, or retune entries without touching code. Each entry supports these fields:
+
+| Field | Purpose |
+|---|---|
+| `id`, `label`, `description` | Unique tweak ID and the text shown in the preview and menu |
+| `vendor`, `tierMin` | Filter by detected GPU vendor (`All`, `AMD`, `NVIDIA`, `Intel`) and the lowest Low-Spec tier order (1-4) where it is offered |
+| `registryPath`, `valueName`, `valueType`, `valueData` | Registry target and data for a direct entry. Supported types include `DWord`, `QWord`, `String`, `ExpandString`, `MultiString`, and `Binary` |
+| `requiresAdmin`, `reversible`, `category` | Shown in the preview and used by the apply safety checks |
+| `actionRef` | Optional existing Low-Spec action ID to reuse, such as `gaming.hags_on` or `power.ultimate_performance` |
+| `risk`, `warning`, `defaultNo`, `ops` | Optional risk label, extra warning text, ask-with-default-No behavior, and multi-value operations |
+
+Example direct entry:
+
+```json
+{
+  "id": "storage.shadercache_size",
+  "label": "Shader Cache Size (4 GB)",
+  "description": "Sets Windows GraphicsDrivers ShaderCacheSize to 4096 MB.",
+  "vendor": "All",
+  "registryPath": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+  "valueName": "ShaderCacheSize",
+  "valueType": "DWord",
+  "valueData": 4096,
+  "requiresAdmin": true,
+  "reversible": true,
+  "tierMin": 2,
+  "category": "Storage"
+}
+```
+
+GPU / Performance Tweaks preview shows current versus target values, `[A]` previews and asks for typed `YES` before applying, and `[U]` restores the latest `Backups\LowSpec_<timestamp>.json` snapshot, including the previous power plan. HAGS still keeps its default-No double warning.
+
 ## Hardware detection
 
 <a href="assets/readme/detect.png"><img src="assets/readme/detect.png" alt="RIGKIT hardware report listing the CPU, primary GPU, VRAM, memory, NVMe system disk, display adapters, registry slots, shader caches, and capability flags." width="860" /></a>
@@ -270,6 +314,7 @@ No module matches vendor strings on its own. Adding deeper NVIDIA or Intel tunin
 | Shader cache discovery and cleaning | DxCache / GLCache | DXCache / GLCache / NV_Cache* | ShaderCache* | D3DSCache only |
 | Display registry slot backup (`.reg`) | yes | yes | yes | if a slot exists |
 | Low-Spec Mode (Windows-level tiers, preview diff, undo) | **yes** | **yes** | **yes** | **yes** |
+| GPU / Performance Tweaks (config-driven, vendor and tier filters, shared undo) | **yes** | **yes** | **yes** | **yes** (generic entries) |
 | AMD UMD profiles (Levels 1-6, `LodAdj`, `TFQ`, `ForceSimpleShader`) | **yes** | not yet (`gpu.tuning.nvidia = false`) | not yet (`gpu.tuning.intel = false`) | n/a |
 
 \* NVIDIA and Intel cache paths are detected and only offered when the folder exists. Tuning on NVIDIA and Intel is deliberately gated: the AMD UMD page stays visible, every action explains why it cannot run, and nothing is written to the registry.
@@ -289,11 +334,12 @@ AMD UMD page keys: `[1]` Level 1 - Light Potato, `[H]` Level 1.5 - Hybrid Balanc
 | Key | Menu | What is inside |
 |---|---|---|
 | `1` | **System & Diagnostics** | Live snapshot header, `[M]` 1s live monitor, `[I]` full system info, `[P]` top processes, `[U]` uptime and RAM, `[G]` GPU and driver diagnostics, `[R]` refresh, `[E]` export report |
-| `2` | **GPU Tweaks & Low-Spec** | `[L]` Low-Spec Mode for every GPU, `[A]` AMD UMD Profiles for AMD with a `\UMD` slot, `[B]` back to hub |
+| `2` | **GPU Tweaks & Low-Spec** | `[L]` Low-Spec Mode for every GPU, `[P]` config-driven GPU / Performance Tweaks, `[A]` AMD UMD Profiles for AMD with a `\UMD` slot, `[B]` back to hub |
 | `3` | **Cleaner & Organizer** | Safe temp, D3D, shader, and thumbnail cache clean, Recycle Bin, Windows Update cache, Downloads organizer |
 | `4` | **Backup & Safety Vault** | Driver and registry sanity check, timestamped `.reg` backup, system restore point, view and restore backups, activity logs |
-| `5` | **Network & Ping Center** | Ping tools, IP and adapter info, flush DNS and ARP, DNS switcher, port checks, Network Health Card, Wi-Fi quality, Cloudflare speed test, proxy check, deep snapshot, DNS benchmark, bounded port scanner, cheatsheet |
+| `5` | **Network & Ping Center** | Five submenus: Ping & Trace, Ports & HTTP, DNS & DHCP, Adapters & Routing, Diagnostics & Calculators, plus the read-only health card, speed test, subnet calculator, offline MAC lookup, and cheatsheet |
 | `6` | **System Health & Tools** | Quick all-in-one health check, event errors, startup manager, service health, crash dumps, firewall / Secure Boot / TPM / Defender card, time sync, guided DISM then SFC, disk health, privacy toggles, redacted export, More Tools `[9]` |
+| `7` | **Debloat & Apps** | Native Appx allowlist remover: Safe default profile, Extended profile, preview-first plan, typed `REMOVE` confirmation, protected patterns, manifest in `Backups\`, removal log in `Logs\debloat.log` |
 | `Q` / `0` | **Exit** | Close RIGKIT (`Alt+F4` works too) |
 
 Theme (`Default` or `Amber`), finish sound, clipboard copy, battery report, and Windows Update status live in the More Tools submenu.
@@ -302,11 +348,14 @@ Theme (`Default` or `Amber`), finish sound, clipboard copy, battery report, and 
 
 | File | Purpose |
 |---|---|
-| `RigKit.ps1` | Bootstrap: params, theme, window sizing, arrow-key menus, CLI loop, AMD UMD pages, GPU Tweaks hub |
+| `RigKit.ps1` | Bootstrap: params, theme, window sizing, arrow-key menus, CLI loop, AMD UMD pages, GPU Tweaks hub, network workbenches, Debloat & Apps hub |
 | `Core/Detect.ps1` | Vendor and GPU-kind detection, real VRAM, display registry slots, cache targets, capability map, `-Detect` report and JSON |
 | `Core/Privacy.ps1` | `Protect-ToolkitReport` redaction (MAC, IPv6, IPv4, user paths, computer name, username) and `Export-RedactedToolkitBundle` |
 | `Modules/GpuDiag.ps1` | All adapters, all display slots with vendor tags, AMD UMD keys when present, shader cache sizes, `.reg` backup of the primary display slot |
 | `Modules/LowSpec/LowSpec.ps1` + `Actions\*.ps1` | Low-Spec engine: hardware score, tier eligibility, preview diff, warnings, backup-then-apply, undo restore, beginner guide |
+| `Modules/LowSpec/GpuTweaks.ps1` | Config loader, vendor and tier filtering, preview suggestions, and menu for GPU / Performance Tweaks |
+| `Modules/NetworkTools.ps1` | Network helpers: batch TCP probe, async batch ping, live traceroute, custom DNS lookup, leak/resolver check, HTTP/HTTPS probe, MTU discovery, ARP and routing view, subnet calculator, offline MAC lookup, DHCP preview/release/renew, gateway admin URL |
+| `Modules/Debloat/Debloat.ps1` | Native Debloat & Apps engine: config validation, protected-pattern guard, installed and provisioned package plan, preview, typed `REMOVE` apply gate, manifest, removal log |
 | `Modules/NetworkHealth.ps1` | PASS/FAIL Network Health Card, Wi-Fi link quality, proxy check, Cloudflare download speed test |
 | `Modules/RepairRunner.ps1` | Guided DISM then SFC repair with dry-run default and `-Execute` guard, event error summary, startup and service health |
 | `Modules/DiskAndSystem.ps1` | Disk health with 85% warning, network deep snapshot, safe temp and shader cache cleanup |
@@ -316,6 +365,9 @@ Theme (`Default` or `Amber`), finish sound, clipboard copy, battery report, and 
 | `Config/RigKit.config.json` | Default targets, event window, speed test size, redaction settings, saved theme, finish sound |
 | `Config/LowSpec/scoring.json` | Point bands for RAM, CPU cores, disk type, and GPU class / VRAM |
 | `Config/LowSpec/tier-*.json` | Tier `minScore`, label, summary, and action list for each of the four tiers |
+| `Config/LowSpec/gpu-tweaks.json` | Config-driven GPU / Performance Tweaks entries with vendor, tier, registry or `actionRef` data |
+| `Config/oui-vendors.json` | Offline curated OUI prefix table for MAC vendor lookup (subset of IEEE registry, no API call) |
+| `Config/Debloat/debloat.json` | Exact Appx allowlist, Safe and Extended profiles, and protected system patterns |
 
 ### CLI and automation
 
@@ -343,12 +395,13 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -History       # last 20 act
 
 ## Safety and privacy
 
-- Destructive actions are dry-run by default or require typing `YES`; Tier 1 - Aggressive requires typing `AGGRESSIVE`.
-- Registry changes are snapshotted before writing. Low-Spec Mode writes `Backups\LowSpec_<timestamp>.json`; privacy toggles and display backups write `.reg` or JSON files to `Backups\`.
+- Network-changing actions require typed `YES` or a dry-run preview. DNS switcher, adapter restart, deep reset, and DHCP release/renew all ask for typed `YES`; the gateway admin page asks `Y/N` before opening a validated URL. Debloat & Apps requires typed `REMOVE` after a preview. Tier 1 - Aggressive requires typing `AGGRESSIVE`.
+- Registry changes are snapshotted before writing. Low-Spec Mode and GPU / Performance Tweaks write `Backups\LowSpec_<timestamp>.json`; privacy toggles and display backups write `.reg` or JSON files to `Backups\`. Debloat writes `Backups\Debloat_<timestamp>.json` and logs each result to `Logs\debloat.log`.
 - `Logs/` and `Backups/` are git-ignored and never committed. Keep them private because they can contain machine-specific data.
-- No telemetry and no cloud uploads. Network tools only contact the hosts you run them against. `-Export` reports are redacted locally for MAC addresses, IPv4 and IPv6 addresses, username, computer name, and user paths.
-- Low-Spec Mode never writes GPU driver registry keys. Brand names are used only to describe hardware compatibility. No vendor SDKs, DLLs, or binaries are bundled.
-- Temp and shader cache cleanup is the only Low-Spec action that is not reversible. The preview shows folder sizes before anything is deleted.
+- No telemetry and no cloud uploads. Network tools only contact the hosts you run them against; the read-only DNS leak/resolver check sends DNS queries to the public resolver echo endpoints `whoami.akamai.net` and `o-o.myaddr.l.google.com` only when you run it, and MAC vendor lookup uses the offline `Config\oui-vendors.json` table. `-Export` reports are redacted locally for MAC addresses, IPv4 and IPv6 addresses, username, computer name, and user paths.
+- Low-Spec Mode and GPU / Performance Tweaks never write GPU driver registry keys. Brand names are used only to describe hardware compatibility. No vendor SDKs, DLLs, or binaries are bundled.
+- Debloat & Apps is a native RIGKIT module, not a remote WinUtil wrapper. Only exact package IDs in the allowlist can be removed, protected patterns always win, and the apply engine refuses to run without its explicit `-Approved` gate.
+- Temp and shader cache cleanup is the only Low-Spec action that is not reversible. The preview shows folder sizes before anything is deleted. Removed Store apps can be reinstalled from Microsoft Store if needed.
 
 ## FAQ
 
@@ -356,7 +409,7 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -History       # last 20 act
 Menu mode self-elevates because registry backups, restore points, power plan changes, HAGS (`HKLM`), and repair tools need it. CLI information flags such as `-Help`, `-Detect`, `-Detect -Json`, `-Health`, `-NetTest`, and `-History` do not elevate.
 
 **Does it work on NVIDIA and Intel PCs?**
-Yes. Diagnostics, cleaner, vault, network tools, health modules, and Low-Spec Mode are vendor-neutral. Only the AMD UMD profile page is AMD-only, and it explains itself on other vendors instead of writing anything.
+Yes. Diagnostics, cleaner, vault, network tools, health modules, Low-Spec Mode, and GPU / Performance Tweaks are vendor-neutral. The AMD and NVIDIA preset entries in `gpu-tweaks.json` only set Windows scheduling values, not driver keys. Only the AMD UMD profile page is AMD-only, and it explains itself on other vendors instead of writing anything.
 
 **Why does HAGS warn me twice?**
 Because it changes a machine-wide `HKLM` value and requires a reboot. The preview shows the risk first, and the apply step asks again with **No** as the default answer. On old or unsupported drivers it can cause stutter, crashes, or a black screen.
@@ -370,16 +423,29 @@ Open an issue with your `-Detect` output. The classifier uses vendor naming patt
 **Does Low-Spec Mode replace AMD UMD potato tweaks?**
 No. Low-Spec Mode only applies plain Windows settings. AMD UMD profiles remain separate on their own page and remain gated to AMD hardware with a `\UMD` slot.
 
+**Does GPU / Performance Tweaks auto-apply after a tier recommendation?**
+No. Matching tweaks appear as suggestions only. They stay outside the Low-Spec tier apply plan until you review them on the `[P]` page, run the dry-run preview, and confirm with typed `YES`. Applying snapshots to `Backups\` first, and `[U]` restores the latest LowSpec snapshot.
+
+**Is Debloat & Apps safe?**
+It is a native RIGKIT module limited to the exact allowlist in `Config\Debloat\debloat.json`. Safe is the default profile, protected system patterns always win, every run is preview-first with a typed `REMOVE` confirmation, and every result is written to `Backups\Debloat_<timestamp>.json` and `Logs\debloat.log`. It does not wrap WinUtil or download a remote script. Removed Store apps can usually be reinstalled from Microsoft Store if needed.
+
+**Does the DNS leak check test my browser?**
+No. It is a read-only resolver diagnostic: it lists adapter DNS servers, classifies known providers, and compares configured DNS egress through public resolver echo queries to `whoami.akamai.net` and `o-o.myaddr.l.google.com`. It does not inspect browser traffic, VPN leaks, or proxy configuration.
+
+**Is MAC vendor lookup online?**
+No. It uses the offline curated table in `Config\oui-vendors.json`, which is a subset of common prefixes rather than the full IEEE registry. Add your own 6-hex-digit OUI prefixes there if you need more.
+
 **The layout looks cramped or cut off on my display. Can I resize the window?**
 Yes. RIGKIT keeps its window resize frame even with the title bar removed, so drag any window edge or corner to resize it. This is handy on laptops or high display scaling where the default console grid feels too tight. Window resizing works the same way inside Windows Terminal.
 
 ## Documentation
 
-- [CHANGELOG.md](CHANGELOG.md): release history and the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4.
+- [CHANGELOG.md](CHANGELOG.md): release history, the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4, and the Unreleased notes for GPU / Performance Tweaks, expanded network workbenches, and Debloat & Apps.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to test, what to include in hardware reports, and the pull request checklist.
 - [SECURITY.md](SECURITY.md): how to report a security issue and what to keep out of public logs.
 - [LICENSE](LICENSE): MIT license text.
-- `Config/LowSpec/scoring.json` and `Config/LowSpec/tier-*.json`: the live scoring and tier configuration.
+- `Config/LowSpec/scoring.json`, `Config/LowSpec/tier-*.json`, and `Config/LowSpec/gpu-tweaks.json`: the live scoring, tier, and GPU tweak configuration.
+- `Config/Debloat/debloat.json` and `Config/oui-vendors.json`: the Debloat allowlist and profiles, plus the offline OUI vendor table.
 
 Project layout:
 
@@ -392,11 +458,14 @@ RIGKIT/
 |   |-- Detect.ps1             hardware detection + capability map
 |   `-- Privacy.ps1            report redaction + export
 |-- Modules/
+|   |-- Debloat/
+|   |   `-- Debloat.ps1        native Appx allowlist remover, preview, manifest, log
 |   |-- LowSpec/
 |   |   |-- LowSpec.ps1        scoring, tiers, preview, apply, undo, guide
+|   |   |-- GpuTweaks.ps1      config-driven GPU / Performance Tweaks
 |   |   `-- Actions/
-|   |       |-- Power.ps1      high performance power plan + restore
-|   |       |-- Gaming.ps1     Game DVR, Game Mode, HAGS
+|   |       |-- Power.ps1      power plans, Ultimate Performance + restore
+|   |       |-- Gaming.ps1     Game DVR, Game Mode, HAGS, fullscreen opt fix
 |   |       |-- Visuals.ps1    transparency + animations
 |   |       |-- Background.ps1 background apps switch
 |   |       `-- Storage.ps1    temp + shader cache cleanup
@@ -404,13 +473,18 @@ RIGKIT/
 |   |-- ExtraTools.ps1
 |   |-- GpuDiag.ps1
 |   |-- NetworkHealth.ps1
+|   |-- NetworkTools.ps1       batch ping/TCP, traceroute, DNS, DHCP, MTU, HTTP, subnet, OUI
 |   |-- PrivacyToggles.ps1
 |   |-- RepairRunner.ps1
 |   `-- SystemHealth.ps1
 |-- Config/
 |   |-- RigKit.config.json
+|   |-- oui-vendors.json
+|   |-- Debloat/
+|   |   `-- debloat.json
 |   `-- LowSpec/
 |       |-- scoring.json
+|       |-- gpu-tweaks.json
 |       |-- tier-aggressive.json
 |       |-- tier-low.json
 |       |-- tier-balanced.json

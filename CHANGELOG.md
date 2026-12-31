@@ -2,6 +2,27 @@
 
 All notable changes to RIGKIT are documented here. The format follows Keep a Changelog and versions use semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Config-driven GPU / Performance Tweaks (`Config/LowSpec/gpu-tweaks.json`, `Modules/LowSpec/GpuTweaks.ps1`): Game Mode, Game DVR off, HAGS, Shader Cache Size (4 GB), Ultimate Performance, Fullscreen Optimization FIX, and NVIDIA / AMD gaming presets. Entries are filtered by detected GPU vendor and Low-Spec tier, appear as suggestions after a tier recommendation without auto-applying, and support dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply engine. The vendor presets only write Windows MMCSS scheduling values; the config contains no Appx or app-removal entries.
+- Expanded Network & Ping Center (`Modules/NetworkTools.ps1`, `Config/oui-vendors.json`): batch TCP port probe, live traceroute, CIDR/list batch ping, forward and reverse DNS with custom server, read-only DNS leak/resolver check, HTTP/HTTPS probe without body download, MTU discovery, ARP and routing view, subnet/IP calculator, offline MAC vendor lookup, flush DNS, DHCP preview plus release/renew, and validated gateway admin page launcher. The network menu is grouped into five submenus: Ping & Trace, Ports & HTTP, DNS & DHCP, Adapters & Routing, and Diagnostics & Calculators.
+- Native Debloat & Apps module `[7]` (`Modules/Debloat/Debloat.ps1`, `Config/Debloat/debloat.json`): exact Appx allowlist, Safe default profile, Extended profile, protected system pattern guard, preview-first plan, typed `REMOVE` confirmation, per-result manifest in `Backups\Debloat_<timestamp>.json`, and removal log in `Logs\debloat.log`. It is a native RIGKIT module and does not wrap a remote WinUtil script.
+
+### Changed
+
+- Network-changing actions now require explicit confirmation or a dry-run preview: DNS switcher changes require typed `YES` and flush DNS, adapter restart, deep reset, and DHCP release/renew require typed `YES`, and opening the gateway admin page asks `Y/N` after validating the gateway URL.
+- Low-Spec registry helpers support `MultiString` and `Binary` values, and the power action supports the Ultimate Performance profile alongside the existing power plans.
+- The main hub now lists module `7` Debloat & Apps while keeping modules `1` through `6` in their existing positions.
+- README documents the GPU tweak schema, the network submenu map, the Debloat flow, the updated safety rails, and the updated module layout. The published `v4.0.0` release tag and release assets are unchanged.
+
+### Safety
+
+- Debloat apply requires an explicit `-Approved` switch plus a valid preview plan, re-validates every target against the allowlist and protected patterns, and refuses protected or non-allowlisted package IDs.
+- The DNS leak/resolver check is read-only and only sends DNS queries to `whoami.akamai.net` and `o-o.myaddr.l.google.com` when the user runs it. MAC vendor lookup uses the offline OUI table and never contacts an API.
+- Existing Low-Spec guarantees remain: vendor-neutral Windows-level tweaks only, HAGS default-No double confirmation, Tier 1 `AGGRESSIVE` confirmation, snapshot and undo, and AMD UMD profiles gated to AMD `\UMD` slots.
+
 ## [4.0.0] - 2026-12-28
 
 ### Added
