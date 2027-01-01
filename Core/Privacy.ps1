@@ -60,7 +60,7 @@ function Export-ToolkitReport {
     }
 
     $header = @(
-        "RIGKIT v4.0.0 - $Title"
+        "RIGKIT v4.1.0 - $Title"
         "Timestamp: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
         "Redacted: $($Redact.IsPresent)"
         ("-" * 72)

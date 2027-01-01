@@ -1,4 +1,4 @@
-# Core/Detect.ps1 - RIGKIT v4.0.0 hardware detection + capability map (vendor-neutral)
+# Core/Detect.ps1 - RIGKIT v4.1.0 hardware detection + capability map (vendor-neutral)
 #
 # This is the ONLY place that decides "what hardware is in this PC" and
 # "what is this toolkit allowed to say about it". Everything else (menus,
@@ -19,7 +19,7 @@
 # Adding a new vendor later = add a classifier branch + cache paths here and
 # a provider function; no menu code needs to change.
 
-$script:RigKitVersion           = '4.0.0'
+$script:RigKitVersion           = '4.1.0'
 $script:RigKitDisplayRegBase    = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
 $script:RigKitDisplayRegBaseCmd = 'HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
 
@@ -428,10 +428,10 @@ function Get-TuningUnavailableMessage {
             return "AMD GPU detected ($gpuTxt) but no UMD tuning slot was found. Install/repair the AMD display driver, reboot, then reopen RIGKIT."
         }
         'NVIDIA' {
-            return "NVIDIA GPU detected ($gpuTxt). Profiling/tweak profiles are AMD-UMD only in v4.0.0 - NVIDIA read-only info works. Planned: NVIDIA provider (driver profile path)."
+            return "NVIDIA GPU detected ($gpuTxt). Profiling/tweak profiles are AMD-UMD only in v4.1.0 - NVIDIA read-only info works. Planned: NVIDIA provider (driver profile path)."
         }
         'Intel' {
-            return "Intel GPU detected ($gpuTxt). Profiling/tweak profiles are AMD-UMD only in v4.0.0 - Intel read-only info works. Planned: Intel provider."
+            return "Intel GPU detected ($gpuTxt). Profiling/tweak profiles are AMD-UMD only in v4.1.0 - Intel read-only info works. Planned: Intel provider."
         }
         'GENERIC' {
             return "No vendor display driver is active ($gpuTxt is the Microsoft Basic Display adapter). Install the GPU driver first."

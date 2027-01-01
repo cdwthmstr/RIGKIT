@@ -1,4 +1,4 @@
-﻿# RIGKIT v4.0.0 bootstrap - vendor-neutral modular Windows toolkit
+﻿# RIGKIT v4.1.0 bootstrap - vendor-neutral modular Windows toolkit
 param(
     [switch]$Health,   # Print full health check and exit
     [switch]$NetTest,  # Print network PASS/FAIL card and exit
@@ -18,7 +18,7 @@ foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth
 }
 
 # ==============================================================================
-# RIGKIT v4.0.0 - Universal PC Toolkit Hub (vendor-neutral, provider based)
+# RIGKIT v4.1.0 - Universal PC Toolkit Hub (vendor-neutral, provider based)
 #   core      : CLI flags, menu engine, logging, config, redaction
 #   detect    : Core\Detect.ps1 - vendor detection, registry slots, capabilities
 #   providers : AMD UMD tweaks today; NVIDIA / Intel / generic read-only paths
@@ -38,7 +38,7 @@ if (-not $isAdmin -and -not $script:CliMode) {
 
 if (-not $script:CliMode) {
 # Window Title & Sizing
-$Host.UI.RawUI.WindowTitle = "RIGKIT v4.0.0 [Borderless]"
+$Host.UI.RawUI.WindowTitle = "RIGKIT v4.1.0 [Borderless]"
 
 # Borderless window (no title bar, still resizable by dragging edges, centered,
 # NOT fullscreen) via Windows API. Console grid 124 x 42, title bar stripped,
@@ -160,7 +160,7 @@ function Set-ToolkitConfigValue {
         if (Test-Path -LiteralPath $cfgPath) {
             $cfg = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
         } else {
-            $cfg = [pscustomobject]@{ version = '4.0.0'; defaults = [pscustomobject]@{} }
+            $cfg = [pscustomobject]@{ version = '4.1.0'; defaults = [pscustomobject]@{} }
         }
         if (-not $cfg.defaults) { $cfg | Add-Member -NotePropertyName defaults -NotePropertyValue ([pscustomobject]@{}) -Force }
         $cfg.defaults | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
@@ -999,7 +999,7 @@ function Show-DiagnosticsMenu {
             $outPath = Join-Path $LogDir ("Diag_Report_" + (Get-Date -Format "yyyyMMdd_HHmmss") + ".txt")
             $tuneTxt = if ($gpuMatched) { "LodAdj=$(if ($lodVal) { $lodVal } else { 'STOCK' }) | ULPS=$ulpsStr" } else { "not available (GPU tuning is AMD-UMD only; detected $gpuVendor)" }
             @(
-                "RIGKIT v4.0.0 - DIAGNOSTIC REPORT ($((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')))",
+                "RIGKIT v4.1.0 - DIAGNOSTIC REPORT ($((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')))",
                 "CPU: $cpuName (Load: $cpuLoad%)",
                 "RAM: $usdRam / $totRam GB ($ramPct%) @ $ramSpd MHz",
                 "Uptime: $upStr | Power Plan: $pwr",
@@ -1167,7 +1167,7 @@ function Show-GpuTweaksMenu {
             @{ Key = 'L'; Label = 'Low-Spec Mode (All GPUs)';   Color = $grn; Desc = 'Windows-level tweaks, tiers, preview diff & undo' },
             @{ Key = 'P'; Label = 'GPU / Performance Tweaks';   Color = $cyn; Desc = 'Config-driven tweaks matched to GPU vendor + tier' },
             @{ Key = 'A'; Label = 'AMD UMD Profiles (AMD only)'; Color = $(if ($gpuMatched) { $yel } else { $gry }); Desc = $(if ($gpuMatched) { 'LodAdj levels 1-6, Hybrid, diff & reset (Radeon)' } else { "Not available on $gpuVendor - read-only / N/A" }) },
-            @{ Key = 'C'; Label = 'Clay Potato Lab (Experimental)'; Color = $pur; Desc = 'Read-only game offset scan, D3D11 clay proxy, no-grass (user risk)' },
+            @{ Key = 'C'; Label = 'Clay Potato Lab (Experimental)'; Color = $pur; Desc = 'Read-only game offset scan, D3D9/D3D11 clay proxy, no-grass (user risk)' },
             @{ Key = 'B'; Label = 'Back to Hub';                Color = $gry; Desc = 'Return to RIGKIT main menu' }
         )
         $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'gputweaks'
@@ -2472,7 +2472,7 @@ function Show-ToolkitModulesMenu {
     while ($true) {
         $header = {
             Show-ToolsBanner
-            Write-Host "  ${cyn}:: SYSTEM HEALTH & TOOLS (v4.0.0 Modules) ::$rst   ${gry}Read-only checks + guarded actions$rst"
+            Write-Host "  ${cyn}:: SYSTEM HEALTH & TOOLS (v4.1.0 Modules) ::$rst   ${gry}Read-only checks + guarded actions$rst"
             Write-Host ''
         }
         $items = @(
@@ -2530,7 +2530,7 @@ while ($true) {
 
     $header = {
         Show-HubBanner
-        Write-Host "  ${gry}v4.0.0  -  Universal PC Toolkit  |  AMD / NVIDIA / Intel / Generic  |  Created by ${wht}Master J$rst"
+        Write-Host "  ${gry}v4.1.0  -  Universal PC Toolkit  |  AMD / NVIDIA / Intel / Generic  |  Created by ${wht}Master J$rst"
         Write-Host "  ${slv}GPU:$rst ${wht}$gpuName$rst $vendorTag ${gry}[$slotLabel]$rst   ${slv}Profile:$rst $lodBadge"
         Write-Host ''
     }
@@ -2571,7 +2571,7 @@ if ($script:CliMode) {
     $script:LastToolkitOutput = ''
     try {
         if ($Help) {
-            Write-Output 'RIGKIT v4.0.0 - command-line flags'
+            Write-Output 'RIGKIT v4.1.0 - command-line flags'
             Write-Output ''
             Write-Output '  powershell -ExecutionPolicy Bypass -File RigKit.ps1 [flag]'
             Write-Output ''
@@ -2588,7 +2588,7 @@ if ($script:CliMode) {
             Write-Output '  -Detect -Json prints the hardware JSON used by GUI / web front-ends.'
             Write-Output '  -GameScan [path] -Json prints read-only PE offsets and feature availability for Clay Potato Lab.'
             Write-Output ''
-            Write-Output '  RIGKIT v4.0.0 - Created by Master J.'
+            Write-Output '  RIGKIT v4.1.0 - Created by Master J.'
             exit 0
         }
         if ($GameScan) {

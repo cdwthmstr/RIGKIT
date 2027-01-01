@@ -4,6 +4,8 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 
 ## [Unreleased]
 
+## [4.1.0] - 2027-01-02
+
 ### Added
 
 - Config-driven GPU / Performance Tweaks (`Config/LowSpec/gpu-tweaks.json`, `Modules/LowSpec/GpuTweaks.ps1`): Game Mode, Game DVR off, HAGS, Shader Cache Size (4 GB), Ultimate Performance, Fullscreen Optimization FIX, and NVIDIA / AMD gaming presets. Entries are filtered by detected GPU vendor and Low-Spec tier, appear as suggestions after a tier recommendation without auto-applying, and support dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply engine. The vendor presets only write Windows MMCSS scheduling values; the config contains no Appx or app-removal entries.
@@ -22,8 +24,8 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 - Network-changing actions now require explicit confirmation or a dry-run preview: DNS switcher changes require typed `YES` and flush DNS, adapter restart, deep reset, and DHCP release/renew require typed `YES`, and opening the gateway admin page asks `Y/N` after validating the gateway URL.
 - Low-Spec registry helpers support `MultiString` and `Binary` values, and the power action supports the Ultimate Performance profile alongside the existing power plans.
 - The main hub now lists module `7` Debloat & Apps while keeping modules `1` through `6` in their existing positions.
-- GPU Tweaks menu now includes `[C] Clay Potato Lab (Experimental)` and documents its read-only offset scan, local D3D9/D3D11 proxies, and no-grass config flow without changing the published releases.
-- README documents the GPU tweak schema, the network submenu map, the Debloat flow, Clay Potato Lab, the `-GameScan` CLI flag, the updated safety rails, and the updated module layout. The published `v4.0.0` release tag and release assets are unchanged.
+- GPU Tweaks menu now includes `[C] Clay Potato Lab (Experimental)` and documents its read-only offset scan, local D3D9/D3D11 proxies, no-grass config flow, and clay-only fallback.
+- README documents the GPU tweak schema, the network submenu map, the Debloat flow, Clay Potato Lab, the `-GameScan` CLI flag, the updated safety rails, and the updated module layout. The published `v4.0.0` release tag and release assets remain unchanged, and `v4.1.0` is the new release for these changes.
 
 ### Safety
 

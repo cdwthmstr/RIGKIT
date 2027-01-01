@@ -12,7 +12,7 @@ No installer, no dependencies, no telemetry.
 
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0b1220?style=flat-square&logo=windows&logoColor=white)](#requirements)
 [![PowerShell 5.1+](https://img.shields.io/badge/PowerShell-5.1%2B-2563eb?style=flat-square&logo=powershell&logoColor=white)](#requirements)
-[![Version 4.0.0](https://img.shields.io/badge/version-4.0.0-f59e0b?style=flat-square)](https://github.com/cdwthmstr/RIGKIT/releases/tag/v4.0.0)
+[![Version 4.1.0](https://img.shields.io/badge/version-4.1.0-f59e0b?style=flat-square)](https://github.com/cdwthmstr/RIGKIT/releases/tag/v4.1.0)
 [![MIT license](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
 [![Vendor neutral](https://img.shields.io/badge/GPU-AMD%20%7C%20NVIDIA%20%7C%20Intel-8b5cf6?style=flat-square)](#support-matrix)
 [![Created by Master J.](https://img.shields.io/badge/created%20by-Master%20J.-0ea5e9?style=flat-square)](#credits)
@@ -25,7 +25,7 @@ No installer, no dependencies, no telemetry.
 
 <a href="assets/readme/hub-hero.png"><img src="assets/readme/hub-hero.png" alt="RIGKIT v4.0.0 main hub on a Windows PC showing six modules: System and Diagnostics, GPU Tweaks and Low-Spec, Cleaner and Organizer, Backup and Safety Vault, Network and Ping Center, and System Health and Tools, with a side card summarizing the whole toolkit." width="1000" /></a>
 
-<sub>The RIGKIT v4.0.0 main hub on a real PC, showing the original six modules. The Unreleased branch adds module 7, Debloat &amp; Apps. One console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
+<sub>The RIGKIT v4.0.0 main hub capture shows the original six modules; v4.1.0 adds module 7, Debloat &amp; Apps. One console, arrow keys or hotkeys. Hardware is detected before you pick anything.</sub>
 
 </div>
 
@@ -33,7 +33,7 @@ No installer, no dependencies, no telemetry.
 
 Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and pick from seven modules: **System & Diagnostics**, **GPU Tweaks & Low-Spec**, **Cleaner & Organizer**, **Backup & Safety Vault**, **Network & Ping Center**, **System Health & Tools**, and **Debloat & Apps**. Each one opens a live dashboard header with real numbers from your PC, then an arrow-key menu with hotkeys, `/` search, and plain-language descriptions.
 
-The **Unreleased** branch adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** inside module 2, the experimental **Clay Potato Lab** (read-only game offset detection, local D3D9/D3D11 texture-bias proxies, and config-only no-grass/vegetation) also under module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and release links still point to the published **v4.0.0** release. Nothing in the Unreleased notes is a new tagged release yet.
+Version **4.1.0** adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** inside module 2, the experimental **Clay Potato Lab** (read-only game offset detection, local D3D9/D3D11 texture-bias proxies, and config-only no-grass/vegetation with clay-only fallback) also under module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and download links point to **v4.1.0**, while **v4.0.0** remains available as the previous release.
 
 The flagship inside module 2 is **Low-Spec Mode**, rebuilt in v4.0.0 to work on any GPU vendor. It reads your real CPU, RAM, disk, GPU class, and VRAM, turns those facts into a **0-100 hardware score**, and recommends one of four tiers from plain config files. Every tier is previewed before it runs, every registry and power-plan change is snapshotted first, and `[U] Undo Last Apply` restores the previous state. Temp and shader cache cleanup is the only action that cannot be undone, and the preview says so before you confirm.
 
@@ -47,7 +47,7 @@ Windows 10 or Windows 11 with the built-in **Windows PowerShell 5.1**. No instal
 
 ### Run it
 
-1. Download **`RIGKIT-v4.0.0.zip`** from [Releases](https://github.com/cdwthmstr/RIGKIT/releases/tag/v4.0.0), use `Code` > `Download ZIP`, or clone it:
+1. Download **`RIGKIT-v4.1.0.zip`** from [Releases](https://github.com/cdwthmstr/RIGKIT/releases/tag/v4.1.0), use `Code` > `Download ZIP`, or clone it:
 
    ```powershell
    git clone https://github.com/cdwthmstr/RIGKIT.git
@@ -71,7 +71,7 @@ The first prints every flag. The second prints a read-only hardware report and c
 
 ## Toolkit tour
 
-Every screen below was captured from RIGKIT v4.0.0 running on a real Windows 11 machine. These are read-only views and headers, so nothing was changed on the test PC. Click any image to open it at full resolution.
+The screens below were captured from RIGKIT v4.0.0 running on a real Windows 11 machine. These are read-only views and headers, so nothing was changed on the test PC. Version 4.1.0 adds Debloat & Apps, GPU Performance Tweaks, and Clay Potato Lab with the same preview-first flow. Click any image to open it at full resolution.
 
 ### System & Diagnostics
 
@@ -461,7 +461,7 @@ Yes. RIGKIT keeps its window resize frame even with the title bar removed, so dr
 
 ## Documentation
 
-- [CHANGELOG.md](CHANGELOG.md): release history, the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4, and the Unreleased notes for GPU / Performance Tweaks, expanded network workbenches, and Debloat & Apps.
+- [CHANGELOG.md](CHANGELOG.md): release history, the v4.0.0 migration notes from AMD TOOLKIT v3.0.0-rc4, and the v4.1.0 notes for GPU / Performance Tweaks, expanded network workbenches, Debloat & Apps, and experimental Clay Potato Lab.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to test, what to include in hardware reports, and the pull request checklist.
 - [SECURITY.md](SECURITY.md): how to report a security issue and what to keep out of public logs.
 - [LICENSE](LICENSE): MIT license text.

@@ -519,7 +519,7 @@ function Invoke-DebloatApply {
             user = [Environment]::UserName
             profile = [string]$prof.Id
             isAdmin = [bool]$isAdmin
-            engine = 'RIGKIT v4.0.0 Debloat'
+            engine = 'RIGKIT v4.1.0 Debloat'
             status = 'starting'
             removed = 0
             failed = 0

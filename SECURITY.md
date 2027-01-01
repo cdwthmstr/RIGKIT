@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are handled on the latest release line. RIGKIT v4.0.0 is the current supported version.
+Security fixes are handled on the latest release line. RIGKIT v4.1.0 is the current supported version.
 
 ## Reporting a vulnerability
 
