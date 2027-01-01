@@ -1,0 +1,2403 @@
+# Modules/ClayPotato/ClayPotato.ps1 - experimental Clay Potato Lab
+#
+# Two separate experimental/educational features:
+#   1. Full Clay Potato: local x64 d3d11.dll sampler-bias proxy that forwards to
+#      System32\d3d11.dll and adjusts MipLODBias in CreateSamplerState. User
+#      bias range is 0.00 to +15.99, wider than official DXVK's +1.0 clamp.
+#   2. No Grass / Vegetation: edits a plaintext UE4 Engine.ini with
+#      [SystemSettings] grass/foliage cvars. Encrypted .ini.Encrypt profiles are
+#      detected and blocked; RIGKIT never decrypts or bypasses them.
+#
+# The mini CLI scan is read-only. It detects static PE import offsets and cvar
+# string offsets, checks plaintext vs encrypted configs, and reports feature
+# availability. It never reads or patches live game memory and never bypasses
+# anti-cheat. Every install is preview-first, typed CLAY, per-game backup
+# manifest, and reversible with typed RESTORE.
+#
+# Config:   Config\ClayPotato\claypotato.json
+#           Config\ClayPotato\signatures.json
+# Native:   Modules\ClayPotato\Native\x64\d3d11.dll (source and probe included)
+# Log:      Logs\claypotato.log
+# Manifest: Backups\ClayPotato\<game>_<timestamp>.json
+
+if (-not $script:ClayPotatoRoot) {
+    $script:ClayPotatoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+}
+if (-not (Test-Path variable:script:ClayPotatoSelectedGame)) { $script:ClayPotatoSelectedGame = $null }
+if (-not (Test-Path variable:script:ClayPotatoSelectedReport)) { $script:ClayPotatoSelectedReport = $null }
+if (-not (Test-Path variable:script:ClayPotatoBias)) { $script:ClayPotatoBias = [decimal]0 }
+if (-not (Test-Path variable:script:ClayPotatoIncludeNoGrass)) { $script:ClayPotatoIncludeNoGrass = $false }
+if (-not $script:ClayPotatoConfigPath) { $script:ClayPotatoConfigPath = Join-Path $script:ClayPotatoRoot 'Config\ClayPotato\claypotato.json' }
+if (-not $script:ClayPotatoSignaturesPath) { $script:ClayPotatoSignaturesPath = Join-Path $script:ClayPotatoRoot 'Config\ClayPotato\signatures.json' }
+if (-not $script:ClayPotatoBackupDir) { $script:ClayPotatoBackupDir = Join-Path $script:ClayPotatoRoot 'Backups\ClayPotato' }
+if (-not $script:ClayPotatoLogPath) { $script:ClayPotatoLogPath = Join-Path $script:ClayPotatoRoot 'Logs\claypotato.log' }
+if (-not $script:ClayPotatoPeCache) { $script:ClayPotatoPeCache = @{} }
+if (-not $script:ClayPotatoScanCache) { $script:ClayPotatoScanCache = @{} }
+
+if (-not ('RigKit.ClayPotatoScan' -as [type])) {
+    $scannerPath = Join-Path $PSScriptRoot 'ClayPotatoScanner.cs'
+    Add-Type -Path $scannerPath -ErrorAction Stop
+}
+
+# ==============================================================================
+# Paths, logging, hashing, and config validation
+# ==============================================================================
+function Get-ClayPotatoNormalizedPath {
+    param([string]$Path)
+    $p = ([string]$Path).Trim().Trim('"').Trim("'")
+    if ([string]::IsNullOrWhiteSpace($p)) { throw 'Path is empty.' }
+    $full = [System.IO.Path]::GetFullPath($p)
+    if ($full.Length -gt 3) { $full = $full.TrimEnd('\', '/') }
+    return $full
+}
+
+function Test-ClayPotatoPathWithin {
+    param([string]$Path, [string]$Parent)
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Parent)) { return $false }
+    if ($Path -ieq $Parent) { return $true }
+    $prefix = $Parent.TrimEnd('\', '/') + '\'
+    return $Path.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-ClayPotatoSafeGameDir {
+    param([string]$Directory)
+    if ([string]::IsNullOrWhiteSpace($Directory)) { return $false }
+    try { $full = Get-ClayPotatoNormalizedPath -Path $Directory } catch { return $false }
+    if (-not $full -or $full.Length -le 3) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
+        if (Test-ClayPotatoPathWithin -Path $full -Parent $env:SystemRoot) { return $false }
+        foreach ($sysDir in @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:SystemRoot 'SysWOW64'))) {
+            if (Test-ClayPotatoPathWithin -Path $full -Parent $sysDir) { return $false }
+        }
+    }
+    return $true
+}
+
+function Write-ClayPotatoLog {
+    param([string]$Message)
+    $line = '[{0}] {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Message
+    try {
+        $dir = Split-Path -Parent $script:ClayPotatoLogPath
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        Add-Content -LiteralPath $script:ClayPotatoLogPath -Value $line -Encoding UTF8
+    } catch { }
+}
+
+function Get-ClayPotatoSha256 {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $hash = $sha.ComputeHash($stream)
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($b in $hash) { [void]$sb.Append($b.ToString('x2')) }
+        return $sb.ToString()
+    } catch {
+        return ''
+    } finally {
+        if ($stream) { $stream.Dispose() }
+        $sha.Dispose()
+    }
+}
+
+function Get-ClayPotatoConfig {
+    $path = $script:ClayPotatoConfigPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Clay Potato config not found: $path" }
+    try {
+        $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw "Clay Potato config could not be parsed: $($_.Exception.Message)"
+    }
+    if (-not $raw.proxy -or -not $raw.noGrass) { throw 'Clay Potato config is missing proxy or noGrass sections.' }
+    return $raw
+}
+
+function Get-ClayPotatoSignatureCatalog {
+    $path = $script:ClayPotatoSignaturesPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Clay Potato signature catalog not found: $path" }
+    try {
+        $raw = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw "Clay Potato signature catalog could not be parsed: $($_.Exception.Message)"
+    }
+    $list = @($raw.signatures | Where-Object { $_ -and $_.id -and $_.pattern })
+    if ($list.Count -eq 0) { throw 'Clay Potato signature catalog has no entries.' }
+    return @($list)
+}
+
+function Get-ClayPotatoProxyInfo {
+    param($Config = $null)
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    $rel = ([string]$Config.proxy.binaryPath) -replace '/', '\'
+    $full = Join-Path $script:ClayPotatoRoot $rel
+    $expected = ([string]$Config.proxy.sha256).Trim().ToLowerInvariant()
+    $exists = Test-Path -LiteralPath $full -PathType Leaf
+    $actual = ''
+    if ($exists) { $actual = Get-ClayPotatoSha256 -Path $full }
+    return [pscustomobject][ordered]@{
+        path = $full
+        exists = [bool]$exists
+        expectedSha256 = $expected
+        actualSha256 = $actual
+        sha256Match = [bool]($exists -and $actual -eq $expected)
+        version = [string]$Config.proxy.version
+        fileName = [string]$Config.proxy.fileName
+        iniFileName = [string]$Config.proxy.iniFileName
+        sourcePath = ([string]$Config.proxy.sourcePath) -replace '/', '\'
+        architecture = [string]$Config.proxy.architecture
+        vtableIndex = [int]$Config.proxy.vtableIndex
+        nativeClampMin = [decimal]$Config.proxy.nativeClampMin
+        nativeClampMax = [decimal]$Config.proxy.nativeClampMax
+        exports = @($Config.proxy.exports)
+    }
+}
+
+function Test-ClayPotatoProxyPackage {
+    param($Config = $null)
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    $info = Get-ClayPotatoProxyInfo -Config $Config
+    $errorText = ''
+    if (-not $info.exists) {
+        $errorText = "Pinned proxy DLL is missing: $($info.path)"
+    } elseif (-not $info.expectedSha256) {
+        $errorText = 'Proxy SHA256 is missing from config.'
+    } elseif (-not $info.sha256Match) {
+        $errorText = "Proxy SHA256 mismatch. Expected $($info.expectedSha256), got $($info.actualSha256)."
+    }
+    return [pscustomobject][ordered]@{
+        ok = [bool]($errorText -eq '')
+        info = $info
+        error = $errorText
+    }
+}
+
+# ==============================================================================
+# Read-only PE and signature scanning
+# ==============================================================================
+function Get-ClayPotatoPeInfo {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return [pscustomobject][ordered]@{
+            isPe = $false; is64Bit = $false; architecture = ''; machine = ''; sha256 = ''
+            fileSize = [int64]0; error = 'No path supplied.'; importedDlls = @(); apis = @()
+            d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
+        }
+    }
+    $full = Get-ClayPotatoNormalizedPath -Path $Path
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+        return [pscustomobject][ordered]@{
+            isPe = $false; is64Bit = $false; architecture = ''; machine = ''; sha256 = ''
+            fileSize = [int64]0; error = 'File not found.'; importedDlls = @(); apis = @()
+            d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
+        }
+    }
+    $fi = Get-Item -LiteralPath $full -ErrorAction SilentlyContinue
+    $cacheKey = $full.ToLowerInvariant()
+    $stamp = if ($fi) { "$($fi.Length):$($fi.LastWriteTimeUtc.Ticks)" } else { '0:0' }
+    if ($script:ClayPotatoPeCache.ContainsKey($cacheKey)) {
+        $cached = $script:ClayPotatoPeCache[$cacheKey]
+        if ($cached.Stamp -eq $stamp) { return $cached.Info }
+    }
+    $raw = [RigKit.ClayPotatoScan]::ProbePe($full)
+    $importEntries = @()
+    foreach ($e in @($raw.ImportEntries)) {
+        if (-not $e) { continue }
+        $importEntries += [pscustomobject][ordered]@{
+            dll = [string]$e.Dll
+            function = [string]$e.Function
+            isOrdinal = [bool]$e.IsOrdinal
+            iatRva = [int64]$e.IatRva
+            iatRvaHex = [string]$e.IatRvaHex
+            iatFileOffset = [int64]$e.IatFileOffset
+            iatFileOffsetHex = [string]$e.IatFileOffsetHex
+            nameRva = [int64]$e.NameRva
+            nameRvaHex = [string]$e.NameRvaHex
+            nameFileOffset = [int64]$e.NameFileOffset
+            nameFileOffsetHex = [string]$e.NameFileOffsetHex
+        }
+    }
+    $sections = @()
+    foreach ($s in @($raw.Sections)) {
+        if (-not $s) { continue }
+        $sections += [pscustomobject][ordered]@{
+            name = [string]$s.Name
+            virtualAddress = [int64]$s.VirtualAddress
+            virtualAddressHex = [string]$s.VirtualAddressHex
+            virtualSize = [int64]$s.VirtualSize
+            rawPointer = [int64]$s.PointerToRawData
+            rawSize = [int64]$s.SizeOfRawData
+            fileOffsetHex = [string]$s.FileOffsetHex
+        }
+    }
+    $info = [pscustomobject][ordered]@{
+        isPe = [bool]$raw.IsPe
+        is64Bit = [bool]$raw.Is64Bit
+        architecture = [string]$raw.Architecture
+        machine = [string]$raw.Machine
+        sha256 = [string]$raw.Sha256
+        fileSize = [int64]$raw.FileSize
+        error = [string]$raw.Error
+        importedDlls = @($raw.ImportedDlls)
+        apis = @($raw.DetectedApis)
+        d3d11Imports = @($raw.D3D11Imports)
+        dxgiImports = @($raw.DxgiImports)
+        importEntries = @($importEntries)
+        sections = @($sections)
+    }
+    $script:ClayPotatoPeCache[$cacheKey] = [pscustomobject]@{ Stamp = $stamp; Info = $info }
+    return $info
+}
+
+function Invoke-ClayPotatoSignatureScan {
+    param(
+        [string]$Path,
+        [object[]]$Catalog = @(),
+        $Config = $null
+    )
+    if (@($Catalog).Count -eq 0) { $Catalog = Get-ClayPotatoSignatureCatalog }
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    $max = 8
+    try { if ($null -ne $Config.safety.maxSignatureMatchesPerPattern) { $max = [int]$Config.safety.maxSignatureMatchesPerPattern } } catch { $max = 8 }
+    $ids = New-Object System.Collections.Generic.List[string]
+    $patterns = New-Object System.Collections.Generic.List[string]
+    $byId = @{}
+    foreach ($sig in @($Catalog)) {
+        if (-not $sig -or -not $sig.id -or -not $sig.pattern) { continue }
+        if ($ids.Count -ge 64) { break }
+        $ids.Add([string]$sig.id)
+        $patterns.Add([string]$sig.pattern)
+        $byId[[string]$sig.id] = $sig
+    }
+    try {
+        $raw = [RigKit.ClayPotatoScan]::ScanSignatures($Path, $ids.ToArray(), $patterns.ToArray(), $max)
+    } catch {
+        return [pscustomobject][ordered]@{
+            ok = $false; error = $_.Exception.Message; scannedBytes = [int64]0
+            patternsScanned = 0; matches = @()
+        }
+    }
+    $matches = @()
+    foreach ($m in @($raw.Matches)) {
+        if (-not $m) { continue }
+        $sig = $byId[[string]$m.Id]
+        $features = @()
+        $label = [string]$m.Id
+        $category = ''
+        $description = ''
+        if ($sig) {
+            $features = @($sig.features)
+            $label = [string]$sig.label
+            $category = [string]$sig.category
+            $description = [string]$sig.description
+        }
+        $matches += [pscustomobject][ordered]@{
+            id = [string]$m.Id
+            label = $label
+            category = $category
+            description = $description
+            features = @($features)
+            pattern = [string]$m.Pattern
+            encoding = [string]$m.Encoding
+            section = [string]$m.Section
+            fileOffset = [int64]$m.FileOffset
+            fileOffsetHex = [string]$m.FileOffsetHex
+            rva = [int64]$m.Rva
+            rvaHex = [string]$m.RvaHex
+        }
+    }
+    return [pscustomobject][ordered]@{
+        ok = [bool]([string]::IsNullOrEmpty([string]$raw.Error))
+        error = [string]$raw.Error
+        scannedBytes = [int64]$raw.ScannedBytes
+        patternsScanned = [int]$raw.PatternsScanned
+        matches = @($matches)
+    }
+}
+
+# ==============================================================================
+# Config discovery (plaintext Engine.ini vs encrypted .ini.Encrypt)
+# ==============================================================================
+function Get-ClayPotatoProjectNames {
+    param([string]$ExePath)
+    $out = New-Object System.Collections.Generic.List[string]
+    $exeBase = [System.IO.Path]::GetFileNameWithoutExtension([string]$ExePath)
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($exeBase) {
+        $candidates.Add($exeBase)
+        $clean = $exeBase -replace '-(Win64|Win32|Shipping).*$', ''
+        $candidates.Add($clean)
+        $candidates.Add(($clean -replace '(Client|Game)$', ''))
+        $parts = $exeBase -split '[-_]'
+        if ($parts.Count -gt 0) { $candidates.Add([string]$parts[0]) }
+    }
+    $dir = Split-Path -Parent ([string]$ExePath)
+    $skipNames = '^(Win64|Win32|Binaries|WindowsClient|WindowsNoEditor|Windows|Game|bin|x64|x86|Saved|Config)$'
+    for ($i = 0; $i -lt 4; $i++) {
+        if ([string]::IsNullOrWhiteSpace($dir)) { break }
+        $leaf = Split-Path -Leaf $dir
+        if ($leaf -and $leaf -notmatch $skipNames) { $candidates.Add($leaf) }
+        $parent = Split-Path -Parent $dir
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $dir) { break }
+        $dir = $parent
+    }
+    foreach ($c in $candidates) {
+        $n = ([string]$c).Trim()
+        if ([string]::IsNullOrWhiteSpace($n) -or $n.Length -gt 80) { continue }
+        if ($n.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0) { continue }
+        if (-not ($out -contains $n)) { $out.Add($n) }
+        if ($out.Count -ge 8) { break }
+    }
+    return @($out.ToArray())
+}
+
+function Test-ClayPotatoPlainTextFile {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $len = [int][Math]::Min([int64]512, $fs.Length)
+            $buf = New-Object byte[] $len
+            $read = 0
+            while ($read -lt $len) {
+                $n = $fs.Read($buf, $read, $len - $read)
+                if ($n -le 0) { break }
+                $read += $n
+            }
+        } finally {
+            $fs.Dispose()
+        }
+        if ($read -eq 0) { return $true }
+        if ($read -ge 2 -and (($buf[0] -eq 0xFF -and $buf[1] -eq 0xFE) -or ($buf[0] -eq 0xFE -and $buf[1] -eq 0xFF))) { return $false }
+        $control = 0
+        for ($i = 0; $i -lt $read; $i++) {
+            $b = $buf[$i]
+            if ($b -eq 0) { return $false }
+            if ($b -lt 9 -or ($b -gt 13 -and $b -lt 32) -or $b -eq 127) { $control++ }
+        }
+        if ($control -gt [Math]::Max(2, [int]($read * 0.1))) { return $false }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-ClayPotatoIniSections {
+    param([string]$Path, [int]$MaxSections = 64)
+    $out = New-Object System.Collections.Generic.List[object]
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    try {
+        $text = [System.IO.File]::ReadAllText($Path)
+        $rx = [regex]'(?m)^[ \t]*\[([^\]\r\n]+)\][ \t\r]*$'
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        foreach ($m in $rx.Matches($text)) {
+            if ($out.Count -ge $MaxSections) { break }
+            $prefix = $text.Substring(0, $m.Index)
+            $line = ([regex]::Matches($prefix, "`n")).Count + 1
+            $out.Add([pscustomobject][ordered]@{
+                name = $m.Groups[1].Value.Trim()
+                line = $line
+                charOffset = [int64]$m.Index
+                byteOffset = [int64]$utf8.GetByteCount($prefix)
+            })
+        }
+    } catch { }
+    return @($out.ToArray())
+}
+
+function Find-ClayPotatoEncryptedConfigs {
+    param(
+        [string]$Root,
+        [string[]]$EncryptedNames = @('Engine.ini.Encrypt'),
+        [int]$MaxDepth = 6,
+        [hashtable]$Budget = $null,
+        [string]$SkipDirPattern = '^(node_modules|\.git|WinSxS|game|game copy|Content|Paks|Binaries|Screenshots|Crashes|Logs)$'
+    )
+    $out = New-Object System.Collections.Generic.List[object]
+    if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return @() }
+    $wanted = @($EncryptedNames | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    if ($wanted.Count -eq 0) { return @() }
+    $rootFull = Get-ClayPotatoNormalizedPath -Path $Root
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@{ Path = $rootFull; Depth = 0 })
+    while ($stack.Count -gt 0) {
+        if ($Budget) {
+            if ([int]$Budget.Dirs -ge [int]$Budget.Max) { $Budget.Truncated = $true; break }
+            $Budget.Dirs = [int]$Budget.Dirs + 1
+        }
+        $item = $stack.Pop()
+        try { $entries = [System.IO.Directory]::GetFileSystemEntries($item.Path) } catch { continue }
+        foreach ($entry in $entries) {
+            try {
+                $attr = [System.IO.File]::GetAttributes($entry)
+                if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if (($attr -band [System.IO.FileAttributes]::Directory) -ne 0) {
+                    if ([int]$item.Depth -lt $MaxDepth) {
+                        $leaf = [System.IO.Path]::GetFileName($entry)
+                        if ($leaf -match $SkipDirPattern) { continue }
+                        $stack.Push(@{ Path = $entry; Depth = [int]$item.Depth + 1 })
+                    }
+                } else {
+                    $leaf = [System.IO.Path]::GetFileName($entry)
+                    if ($wanted -contains $leaf.ToLowerInvariant()) {
+                        $out.Add([pscustomobject][ordered]@{
+                            path = $entry
+                            fileName = $leaf
+                            directory = [System.IO.Path]::GetDirectoryName($entry)
+                            source = 'ProfileScan'
+                        })
+                    }
+                }
+            } catch { continue }
+        }
+    }
+    return @($out.ToArray())
+}
+
+function Get-ClayPotatoConfigDiscovery {
+    param([string]$ExePath, $Config = $null)
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    $exeFull = Get-ClayPotatoNormalizedPath -Path $ExePath
+    $exeDir = Split-Path -Parent $exeFull
+    $configFileNames = @($Config.noGrass.configFileNames | Where-Object { $_ })
+    if ($configFileNames.Count -eq 0) { $configFileNames = @('Engine.ini') }
+    $encryptedFileNames = @($Config.noGrass.encryptedFileNames | Where-Object { $_ })
+    if ($encryptedFileNames.Count -eq 0) { $encryptedFileNames = @('Engine.ini.Encrypt') }
+    $maxScanDirs = 350
+    try { if ($null -ne $Config.safety.maxConfigScanDirectories) { $maxScanDirs = [int]$Config.safety.maxConfigScanDirectories } } catch { $maxScanDirs = 350 }
+    $budget = @{ Dirs = 0; Max = $maxScanDirs; Truncated = $false }
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $plainCandidates = New-Object System.Collections.Generic.List[object]
+    $encryptedAll = New-Object System.Collections.Generic.List[object]
+    $seenDirs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $dirsToCheck = New-Object System.Collections.Generic.List[object]
+    $subDirs = @('Saved\Config\WindowsClient', 'Saved\Config\WindowsNoEditor', 'Saved\Config\Windows')
+
+    $anc = $exeDir
+    for ($i = 0; $i -lt 3; $i++) {
+        if ([string]::IsNullOrWhiteSpace($anc)) { break }
+        foreach ($sub in $subDirs) {
+            $p = Join-Path $anc $sub
+            if (Test-Path -LiteralPath $p -PathType Container) {
+                $dirsToCheck.Add([pscustomobject]@{ path = $p; source = 'GameSaved' })
+            }
+        }
+        $parent = Split-Path -Parent $anc
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $anc) { break }
+        $anc = $parent
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        foreach ($name in @(Get-ClayPotatoProjectNames -ExePath $exeFull)) {
+            foreach ($sub in $subDirs) {
+                $p = Join-Path (Join-Path $env:LOCALAPPDATA $name) $sub
+                if (Test-Path -LiteralPath $p -PathType Container) {
+                    $dirsToCheck.Add([pscustomobject]@{ path = $p; source = 'LocalAppData' })
+                }
+            }
+        }
+    }
+
+    foreach ($d in $dirsToCheck) {
+        if (-not $seenDirs.Add([string]$d.path)) { continue }
+        foreach ($cf in $configFileNames) {
+            $file = Join-Path ([string]$d.path) ([string]$cf)
+            if (Test-Path -LiteralPath $file -PathType Leaf) {
+                $plain = Test-ClayPotatoPlainTextFile -Path $file
+                $fi = $null
+                try { $fi = Get-Item -LiteralPath $file -ErrorAction Stop } catch { $fi = $null }
+                $hasBlock = $false
+                $sections = @()
+                if ($plain) {
+                    try { $txt = [System.IO.File]::ReadAllText($file); $hasBlock = $txt.Contains([string]$Config.noGrass.markerStart) } catch { }
+                    try { $sections = @(Get-ClayPotatoIniSections -Path $file) } catch { $sections = @() }
+                }
+                $plainCandidates.Add([pscustomobject][ordered]@{
+                    path = $file
+                    fileName = [string]$cf
+                    directory = [string]$d.path
+                    source = [string]$d.source
+                    plainText = [bool]$plain
+                    size = if ($fi) { [int64]$fi.Length } else { [int64]0 }
+                    lastWriteUtc = if ($fi) { $fi.LastWriteTimeUtc.ToString('o') } else { '' }
+                    encryptedSibling = [bool](Test-Path -LiteralPath ($file + '.Encrypt') -PathType Leaf)
+                    hasManagedBlock = [bool]$hasBlock
+                    sections = @($sections)
+                })
+            }
+        }
+        foreach ($ef in $encryptedFileNames) {
+            $ep = Join-Path ([string]$d.path) ([string]$ef)
+            if (Test-Path -LiteralPath $ep -PathType Leaf) {
+                $encryptedAll.Add([pscustomobject][ordered]@{
+                    path = $ep; fileName = [string]$ef; directory = [string]$d.path; source = 'ConfigFolder'
+                })
+            }
+        }
+    }
+
+    $anc = $exeDir
+    for ($i = 0; $i -le 6; $i++) {
+        if ([string]::IsNullOrWhiteSpace($anc)) { break }
+        foreach ($rel in @('profile', 'launcher-data\profile', 'UserData')) {
+            $pc = Join-Path $anc $rel
+            if (Test-Path -LiteralPath $pc -PathType Container) {
+                $found = @(Find-ClayPotatoEncryptedConfigs -Root $pc -EncryptedNames ([string[]]$encryptedFileNames) -MaxDepth 6 -Budget $budget)
+                foreach ($f in $found) { if ($f) { $encryptedAll.Add($f) } }
+            }
+        }
+        $parent = Split-Path -Parent $anc
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $anc) { break }
+        $anc = $parent
+    }
+
+    $encryptedSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $encrypted = New-Object System.Collections.Generic.List[object]
+    foreach ($e in $encryptedAll) {
+        if ($encryptedSeen.Add([string]$e.path)) { $encrypted.Add($e) }
+    }
+    if ($budget.Truncated) {
+        $warnings.Add("Bounded encrypted-config scan reached its $maxScanDirs directory limit; some profile folders may not have been checked.")
+    }
+    $sortedCandidates = @($plainCandidates | Sort-Object `
+        @{ Expression = { if ($_.source -eq 'LocalAppData') { 0 } elseif ($_.source -eq 'GameSaved') { 1 } else { 2 } } }, `
+        @{ Expression = { $_.path.Length } })
+    $encryptedEngine = @($encrypted | Where-Object { $_.fileName -ieq 'Engine.ini.Encrypt' })
+    return [pscustomobject][ordered]@{
+        candidates = @($sortedCandidates)
+        encrypted = @($encrypted.ToArray())
+        encryptedEngineDetected = [bool]($encryptedEngine.Count -gt 0)
+        warnings = @($warnings.ToArray())
+        scanTruncated = [bool]$budget.Truncated
+    }
+}
+
+# ==============================================================================
+# Feature availability report
+# ==============================================================================
+function Get-ClayPotatoFeatureReport {
+    param($Candidate, $Config = $null, [object[]]$Catalog = @())
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    if (@($Catalog).Count -eq 0) { $Catalog = Get-ClayPotatoSignatureCatalog }
+    $proxyTest = Test-ClayPotatoProxyPackage -Config $Config
+    $allowed = @('D3D11CreateDevice', 'D3D11CreateDeviceAndSwapChain')
+    $d3d11Imports = @($Candidate.d3d11Imports | Where-Object { $_ })
+    $unsupported = @($d3d11Imports | Where-Object { $_ -notin $allowed })
+    $clayBlockers = New-Object System.Collections.Generic.List[string]
+    if ([string]$Candidate.architecture -ne 'x64') {
+        $clayBlockers.Add("Proxy supports x64 executables only; detected architecture is '$($Candidate.architecture)'.")
+    }
+    if (-not (@($Candidate.apis) -contains 'DX11')) {
+        $clayBlockers.Add('Direct3D 11 was not detected in the PE import table.')
+    }
+    if ($d3d11Imports.Count -eq 0) {
+        $clayBlockers.Add('No static d3d11.dll imports were detected. The local proxy needs D3D11CreateDevice or D3D11CreateDeviceAndSwapChain.')
+    }
+    if ($unsupported.Count -gt 0) {
+        $clayBlockers.Add("Unsupported d3d11.dll imports detected: $($unsupported -join ', '). The pinned proxy exports only D3D11CreateDevice and D3D11CreateDeviceAndSwapChain.")
+    }
+    if (-not $proxyTest.ok) { $clayBlockers.Add("Proxy package check failed: $($proxyTest.error)") }
+    if (-not (Test-ClayPotatoSafeGameDir -Directory ([string]$Candidate.directory))) {
+        $clayBlockers.Add('Refusing to write into a Windows system directory.')
+    }
+    $clayStatus = if ($clayBlockers.Count -eq 0) { 'available' } else { 'blocked' }
+    $importOffsets = @($Candidate.importEntries | Where-Object { $_.dll -ieq 'd3d11.dll' })
+    $clay = [pscustomobject][ordered]@{
+        id = 'clay-potato'
+        label = 'Full Clay Potato (D3D11 Sampler Bias Proxy)'
+        status = $clayStatus
+        available = [bool]($clayStatus -eq 'available')
+        blockers = @($clayBlockers.ToArray())
+        biasMin = [decimal]$Config.proxy.biasMin
+        biasMax = [decimal]$Config.proxy.biasMax
+        nativeClampMin = [decimal]$Config.proxy.nativeClampMin
+        nativeClampMax = [decimal]$Config.proxy.nativeClampMax
+        vtableIndex = [int]$Config.proxy.vtableIndex
+        proxy = $proxyTest.info
+        proxyError = $proxyTest.error
+        allowedImports = @($allowed)
+        detectedImports = @($d3d11Imports)
+        unsupportedImports = @($unsupported)
+        importOffsets = @($importOffsets)
+        note = 'Static DX11 import detection only. No live game memory is read or patched; sampler bias is applied inside the local proxy DLL.'
+    }
+
+    $noGrassBlockers = New-Object System.Collections.Generic.List[string]
+    $discovery = $Candidate.configDiscovery
+    $encrypted = @($discovery.encrypted)
+    $encryptedEngine = @($encrypted | Where-Object { $_.fileName -ieq 'Engine.ini.Encrypt' })
+    $plainEngine = @($discovery.candidates | Where-Object { $_.fileName -ieq 'Engine.ini' -and $_.plainText })
+    $selectedConfig = $null
+    $noGrassStatus = 'unavailable'
+    if ($encryptedEngine.Count -gt 0) {
+        $noGrassStatus = 'blocked'
+        $noGrassBlockers.Add('Encrypted UE4 Engine.ini.Encrypt config detected. RIGKIT does not decrypt, edit, or bypass encrypted game configs.')
+    } elseif ($plainEngine.Count -eq 0) {
+        $noGrassStatus = 'unavailable'
+        $noGrassBlockers.Add('No plaintext UE4 Engine.ini config was found near the game or in LocalAppData.')
+    } else {
+        $selectedConfig = $plainEngine[0]
+        if ($selectedConfig.encryptedSibling) {
+            $noGrassStatus = 'blocked'
+            $noGrassBlockers.Add('An Engine.ini.Encrypt file sits beside the plaintext config; encrypted config handling is not supported.')
+        } else {
+            $noGrassStatus = 'available'
+        }
+        if ($selectedConfig.hasManagedBlock) {
+            $noGrassBlockers.Add('A RIGKIT no-grass block already exists in the selected Engine.ini without an active manifest.')
+        }
+    }
+    if ($selectedConfig -and -not (Test-ClayPotatoSafeGameDir -Directory ([string]$selectedConfig.directory))) {
+        $noGrassStatus = 'blocked'
+        $noGrassBlockers.Add('Refusing to edit a config inside a Windows system directory.')
+    }
+    $detectedCvars = @()
+    foreach ($m in @($Candidate.signatureMatches)) {
+        if ($m.category -eq 'ue4-cvar' -and (@($m.features) -contains 'no-grass')) {
+            if ($detectedCvars -notcontains $m.pattern) { $detectedCvars += [string]$m.pattern }
+        }
+    }
+    $noGrass = [pscustomobject][ordered]@{
+        id = 'no-grass'
+        label = 'No Grass / Vegetation (UE4 Engine.ini)'
+        status = $noGrassStatus
+        available = [bool]($noGrassStatus -eq 'available')
+        blockers = @($noGrassBlockers.ToArray())
+        selectedConfig = $selectedConfig
+        configCandidates = @($discovery.candidates)
+        encryptedConfigs = @($encrypted)
+        detectedCvars = @($detectedCvars)
+        overrides = @($Config.noGrass.overrides)
+        note = 'Config-file only. RIGKIT does not edit live memory, decrypt .ini.Encrypt files, or bypass launcher protection.'
+    }
+    return [pscustomobject][ordered]@{
+        clayPotato = $clay
+        noGrass = $noGrass
+        proxyTest = $proxyTest
+    }
+}
+
+# ==============================================================================
+# Game candidates and bounded discovery
+# ==============================================================================
+function New-ClayPotatoGameCandidate {
+    param(
+        [string]$ExePath,
+        [string]$Source = 'Manual',
+        $Config = $null,
+        [object[]]$Catalog = @(),
+        [switch]$SkipSignatureScan
+    )
+    if ([string]::IsNullOrWhiteSpace($ExePath)) { return $null }
+    $full = Get-ClayPotatoNormalizedPath -Path $ExePath
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { return $null }
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    if (@($Catalog).Count -eq 0) { $Catalog = Get-ClayPotatoSignatureCatalog }
+    $pe = Get-ClayPotatoPeInfo -Path $full
+    if ($SkipSignatureScan) {
+        $sig = [pscustomobject][ordered]@{ ok = $true; error = ''; scannedBytes = [int64]0; patternsScanned = 0; matches = @() }
+    } else {
+        $sig = Invoke-ClayPotatoSignatureScan -Path $full -Catalog $Catalog -Config $Config
+    }
+    $discovery = [pscustomobject][ordered]@{
+        candidates = @(); encrypted = @(); encryptedEngineDetected = $false; warnings = @(); scanTruncated = $false
+    }
+    if ($pe.isPe) {
+        try { $discovery = Get-ClayPotatoConfigDiscovery -ExePath $full -Config $Config } catch { }
+    }
+    $candidate = [pscustomobject][ordered]@{
+        name = [System.IO.Path]::GetFileNameWithoutExtension($full)
+        exeName = [System.IO.Path]::GetFileName($full)
+        exePath = $full
+        directory = Split-Path -Parent $full
+        architecture = [string]$pe.architecture
+        bitness = if ($pe.architecture -eq 'x64') { 64 } elseif ($pe.architecture -eq 'x86') { 32 } else { 0 }
+        machine = [string]$pe.machine
+        sha256 = [string]$pe.sha256
+        fileSize = [int64]$pe.fileSize
+        apis = @($pe.apis)
+        d3d11Imports = @($pe.d3d11Imports)
+        dxgiImports = @($pe.dxgiImports)
+        importedDlls = @($pe.importedDlls)
+        importEntries = @($pe.importEntries)
+        sections = @($pe.sections)
+        signatureScan = $sig
+        signatureMatches = @($sig.matches)
+        configDiscovery = $discovery
+        features = $null
+        warnings = @()
+        sources = @($Source)
+    }
+    $warnings = New-Object System.Collections.Generic.List[string]
+    if (-not $pe.isPe -and $pe.error) { $warnings.Add("PE check failed: $($pe.error)") }
+    if ($sig.error) { $warnings.Add("Signature scan note: $($sig.error)") }
+    foreach ($w in @($discovery.warnings)) { if ($w) { $warnings.Add([string]$w) } }
+    $features = Get-ClayPotatoFeatureReport -Candidate $candidate -Config $Config -Catalog $Catalog
+    $candidate.features = $features
+    $candidate.warnings = @($warnings.ToArray())
+    return $candidate
+}
+
+function Find-ClayPotatoExeFiles {
+    param(
+        [string]$Root,
+        [int]$MaxDepth = 5,
+        [int]$MaxFiles = 300,
+        [int]$MaxDirectories = 1200
+    )
+    $result = [ordered]@{ files = @(); truncated = $false; warnings = @() }
+    $warnings = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) {
+        return [pscustomobject]$result
+    }
+    $rootFull = Get-ClayPotatoNormalizedPath -Path $Root
+    if ($env:SystemRoot -and (Test-ClayPotatoPathWithin -Path $rootFull -Parent $env:SystemRoot)) {
+        $warnings.Add('Scan skipped: the Windows system directory is never scanned for game targets.')
+        $result.warnings = @($warnings.ToArray())
+        return [pscustomobject]$result
+    }
+    $files = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@{ Path = $rootFull; Depth = 0 })
+    $dirCount = 0
+    $truncated = $false
+    $skipDirPattern = '^(\$RECYCLE\.BIN|System Volume Information|node_modules|\.git|WinSxS|redist|_CommonRedist|DirectX|DirectXRedist|Support|Docs|Documentation|Manual)$'
+    while ($stack.Count -gt 0) {
+        $item = $stack.Pop()
+        $dirCount++
+        if ($dirCount -gt $MaxDirectories) {
+            $truncated = $true
+            $warnings.Add("Folder scan stopped after $MaxDirectories directories (bounded read-only scan).")
+            break
+        }
+        try { $entries = [System.IO.Directory]::GetFileSystemEntries($item.Path) } catch { continue }
+        foreach ($entry in $entries) {
+            try {
+                $attr = [System.IO.File]::GetAttributes($entry)
+                if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                if (($attr -band [System.IO.FileAttributes]::Directory) -ne 0) {
+                    if ([int]$item.Depth -lt $MaxDepth) {
+                        $dirName = [System.IO.Path]::GetFileName($entry)
+                        if ($dirName -match $skipDirPattern) { continue }
+                        $stack.Push(@{ Path = $entry; Depth = [int]$item.Depth + 1 })
+                    }
+                } elseif ($entry -match '\.exe$') {
+                    if ($files.Count -ge $MaxFiles) {
+                        $truncated = $true
+                        $warnings.Add("Executable scan stopped after $MaxFiles files in a folder (bounded read-only scan).")
+                        break
+                    }
+                    $files.Add($entry)
+                }
+            } catch { continue }
+        }
+        if ($truncated) { break }
+    }
+    $result.files = @($files.ToArray())
+    $result.truncated = $truncated
+    $result.warnings = @($warnings.ToArray())
+    return [pscustomobject]$result
+}
+
+function Select-ClayPotatoBestPeCandidate {
+    param([object[]]$Candidates)
+    $list = @($Candidates | Where-Object { $_ })
+    if ($list.Count -eq 0) { return $null }
+    $ranked = foreach ($c in $list) {
+        $apis = @($c.pe.apis)
+        $rank = 4
+        if ($apis -contains 'DX11' -and $c.pe.architecture -eq 'x64') { $rank = 0 }
+        elseif ($apis -contains 'DX11') { $rank = 1 }
+        elseif (@($apis | Where-Object { $_ -in @('DX9', 'DX10') }).Count -gt 0) { $rank = 2 }
+        elseif ($apis -contains 'DX12') { $rank = 3 }
+        $exeName = [System.IO.Path]::GetFileName([string]$c.exePath)
+        $launcherPenalty = if ($exeName -match '(launcher|bootstrap|updater|patcher|setup|install|crash|report|helper|eac|battleye|easyanticheat)') { 1 } else { 0 }
+        [pscustomobject]@{
+            Candidate = $c
+            Rank = $rank
+            LauncherPenalty = $launcherPenalty
+            Size = [int64]$c.pe.fileSize
+            NameLen = ([string]$c.exePath).Length
+            ExeName = $exeName
+        }
+    }
+    $best = @($ranked | Sort-Object `
+        @{ Expression = 'Rank'; Ascending = $true }, `
+        @{ Expression = 'LauncherPenalty'; Ascending = $true }, `
+        @{ Expression = 'Size'; Descending = $true }, `
+        @{ Expression = 'NameLen'; Ascending = $true }, `
+        @{ Expression = 'ExeName'; Ascending = $true } | Select-Object -First 1)
+    if ($best.Count -eq 0) { return $null }
+    return $best[0].Candidate
+}
+
+function Get-ClayPotatoBestPeCandidateInFolder {
+    param(
+        [string]$Root,
+        [string]$Source = 'Manual',
+        [int]$MaxDepth = 6,
+        [int]$MaxFiles = 600,
+        [int]$MaxInspections = 400
+    )
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $enum = Find-ClayPotatoExeFiles -Root $Root -MaxDepth $MaxDepth -MaxFiles $MaxFiles
+    foreach ($w in @($enum.warnings)) { if ($w) { $warnings.Add([string]$w) } }
+    $peCandidates = New-Object System.Collections.Generic.List[object]
+    $inspected = 0
+    foreach ($file in @($enum.files)) {
+        if ($inspected -ge $MaxInspections) {
+            $warnings.Add("Executable PE probe stopped after $MaxInspections files (bounded read-only scan).")
+            break
+        }
+        $inspected++
+        $pe = Get-ClayPotatoPeInfo -Path $file
+        if (-not $pe.isPe) { continue }
+        if (@($pe.apis).Count -eq 0) { continue }
+        $peCandidates.Add([pscustomobject]@{ exePath = [string]$file; pe = $pe; source = $Source })
+    }
+    $best = Select-ClayPotatoBestPeCandidate -Candidates @($peCandidates.ToArray())
+    return [pscustomobject][ordered]@{
+        best = $best
+        warnings = @($warnings.ToArray())
+        truncated = [bool]$enum.truncated
+    }
+}
+
+function New-ClayPotatoScanReport {
+    param(
+        [object[]]$Games = @(),
+        [string[]]$Warnings = @(),
+        [string[]]$SourcesUsed = @(),
+        [string]$RequestedPath = ''
+    )
+    $gameList = @($Games | Where-Object { $_ })
+    $warnList = @($Warnings | Where-Object { $_ })
+    $sourceList = @($SourcesUsed | Where-Object { $_ })
+    return [pscustomobject][ordered]@{
+        kind = 'RigKitClayPotatoGameScan'
+        version = 1
+        readOnly = $true
+        scannedAt = (Get-Date).ToString('o')
+        requestedPath = $RequestedPath
+        sourcesUsed = @($sourceList)
+        count = $gameList.Count
+        games = @($gameList)
+        warnings = @($warnList)
+        offsetPolicy = 'Read-only static PE/import and config file offsets only. No live process memory access, no anti-cheat bypass, and no encrypted config decryption.'
+    }
+}
+
+function Get-ClayPotatoManualScan {
+    param([string]$Path)
+    $clean = ([string]$Path).Trim().Trim('"').Trim("'")
+    if ([string]::IsNullOrWhiteSpace($clean)) { throw 'No manual path was supplied.' }
+    $expanded = [Environment]::ExpandEnvironmentVariables($clean)
+    try { $full = Get-ClayPotatoNormalizedPath -Path $expanded } catch { throw "Invalid manual path: $clean" }
+    if (-not (Test-Path -LiteralPath $full)) { throw "Path not found: $full" }
+    $warnings = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $full -PathType Leaf) {
+        if ($full -notmatch '\.exe$') { throw 'Manual target must be an .exe file or a folder.' }
+        $pe = Get-ClayPotatoPeInfo -Path $full
+        if ($pe.isPe -and @($pe.apis).Count -gt 0) {
+            $cand = New-ClayPotatoGameCandidate -ExePath $full -Source 'Manual'
+            return New-ClayPotatoScanReport -Games @($cand) -Warnings @($warnings.ToArray()) -SourcesUsed @('Manual') -RequestedPath $full
+        }
+        $parent = Split-Path -Parent $full
+        $bestInfo = Get-ClayPotatoBestPeCandidateInFolder -Root $parent -Source 'Manual' -MaxDepth 6 -MaxFiles 500 -MaxInspections 300
+        foreach ($w in @($bestInfo.warnings)) { if ($w) { $warnings.Add([string]$w) } }
+        if ($bestInfo.best) {
+            $cand = New-ClayPotatoGameCandidate -ExePath ([string]$bestInfo.best.exePath) -Source 'Manual'
+            $note = "Selected renderer '$([System.IO.Path]::GetFileName([string]$bestInfo.best.exePath))' instead of '$([System.IO.Path]::GetFileName($full))'."
+            $cand.sources = @('Manual', 'BootstrapFallback')
+            $warnings.Add($note)
+            return New-ClayPotatoScanReport -Games @($cand) -Warnings @($warnings.ToArray()) -SourcesUsed @('Manual') -RequestedPath $full
+        }
+        $cand = New-ClayPotatoGameCandidate -ExePath $full -Source 'Manual'
+        $warnings.Add('Selected executable did not show Direct3D usage and no renderer executable was found in its folder.')
+        return New-ClayPotatoScanReport -Games @($cand) -Warnings @($warnings.ToArray()) -SourcesUsed @('Manual') -RequestedPath $full
+    }
+    if (Test-Path -LiteralPath $full -PathType Container) {
+        $bestInfo = Get-ClayPotatoBestPeCandidateInFolder -Root $full -Source 'Manual' -MaxDepth 6 -MaxFiles 600 -MaxInspections 400
+        foreach ($w in @($bestInfo.warnings)) { if ($w) { $warnings.Add([string]$w) } }
+        if (-not $bestInfo.best) {
+            $warnings.Add("No Direct3D game executable was found under '$full'.")
+            return New-ClayPotatoScanReport -Games @() -Warnings @($warnings.ToArray()) -SourcesUsed @('Manual') -RequestedPath $full
+        }
+        $cand = New-ClayPotatoGameCandidate -ExePath ([string]$bestInfo.best.exePath) -Source 'Manual'
+        return New-ClayPotatoScanReport -Games @($cand) -Warnings @($warnings.ToArray()) -SourcesUsed @('Manual') -RequestedPath $full
+    }
+    throw "Path is neither a file nor a folder: $full"
+}
+
+function Get-ClayPotatoSteamRoots {
+    $roots = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $registryPaths = @('HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam', 'HKLM:\SOFTWARE\Valve\Steam')
+    foreach ($reg in $registryPaths) {
+        try {
+            $props = Get-ItemProperty -LiteralPath $reg -ErrorAction Stop
+            $p = ''
+            if ($props.PSObject.Properties['SteamPath'] -and $props.SteamPath) { $p = [string]$props.SteamPath }
+            elseif ($props.PSObject.Properties['InstallPath'] -and $props.InstallPath) { $p = [string]$props.InstallPath }
+            if ($p) {
+                $p = $p.Replace('/', '\')
+                if ((Test-Path -LiteralPath $p -PathType Container) -and $seen.Add($p)) { $roots.Add($p) }
+            }
+        } catch { }
+    }
+    $baseRoots = @($roots.ToArray())
+    foreach ($root in $baseRoots) {
+        $vdf = Join-Path $root 'steamapps\libraryfolders.vdf'
+        if (-not (Test-Path -LiteralPath $vdf -PathType Leaf)) { continue }
+        try {
+            $raw = Get-Content -LiteralPath $vdf -Raw -ErrorAction Stop
+            foreach ($m in [regex]::Matches($raw, '"path"\s*"([^"]+)"')) {
+                $p = $m.Groups[1].Value.Replace('\\', '\')
+                if ((Test-Path -LiteralPath $p -PathType Container) -and $seen.Add($p)) { $roots.Add($p) }
+            }
+        } catch { }
+    }
+    return @($roots.ToArray())
+}
+
+function Get-ClayPotatoGameScan {
+    param([string]$Path = '')
+    if (-not [string]::IsNullOrWhiteSpace($Path)) { return Get-ClayPotatoManualScan -Path $Path }
+    $warnings = New-Object System.Collections.Generic.List[string]
+    $seenPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $peCandidates = New-Object System.Collections.Generic.List[object]
+    $exePaths = New-Object System.Collections.Generic.List[object]
+    $procCount = 0
+    try {
+        foreach ($proc in @(Get-Process -ErrorAction SilentlyContinue)) {
+            if ($procCount -ge 40) { break }
+            try {
+                $p = [string]$proc.Path
+                if ([string]::IsNullOrWhiteSpace($p)) { continue }
+                if ($p -notmatch '\.exe$') { continue }
+                if ($proc.Id -eq $PID) { continue }
+                if ($env:SystemRoot -and (Test-ClayPotatoPathWithin -Path $p -Parent $env:SystemRoot)) { continue }
+                $procCount++
+                if ($seenPaths.Add($p)) { $exePaths.Add([pscustomobject]@{ exePath = $p; source = 'Running' }) }
+            } catch { }
+        }
+    } catch { }
+    $inspectBudget = @{ Inspected = 0; Max = 160; Exhausted = $false }
+    foreach ($root in @(Get-ClayPotatoSteamRoots)) {
+        if ($inspectBudget.Exhausted) { break }
+        $common = Join-Path $root 'steamapps\common'
+        if (-not (Test-Path -LiteralPath $common -PathType Container)) { continue }
+        $gameDirs = @()
+        try { $gameDirs = @(Get-ChildItem -LiteralPath $common -Directory -ErrorAction SilentlyContinue | Select-Object -First 18) } catch { $gameDirs = @() }
+        foreach ($gd in $gameDirs) {
+            if ($inspectBudget.Exhausted) { break }
+            $enum = Find-ClayPotatoExeFiles -Root $gd.FullName -MaxDepth 4 -MaxFiles 20 -MaxDirectories 160
+            foreach ($file in @($enum.files)) {
+                if ([int]$inspectBudget.Inspected -ge [int]$inspectBudget.Max) { $inspectBudget.Exhausted = $true; break }
+                $inspectBudget.Inspected = [int]$inspectBudget.Inspected + 1
+                if ($seenPaths.Add([string]$file)) { $exePaths.Add([pscustomobject]@{ exePath = [string]$file; source = 'Steam' }) }
+            }
+        }
+    }
+    if ($inspectBudget.Exhausted) { $warnings.Add("Steam scan stopped after $($inspectBudget.Max) executable probes (bounded read-only scan).") }
+
+    foreach ($item in $exePaths) {
+        $pe = Get-ClayPotatoPeInfo -Path ([string]$item.exePath)
+        if (-not $pe.isPe) { continue }
+        if (@($pe.apis).Count -eq 0) { continue }
+        $peCandidates.Add([pscustomobject]@{ exePath = [string]$item.exePath; pe = $pe; source = [string]$item.source })
+    }
+
+    $games = New-Object System.Collections.Generic.List[object]
+    $picked = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $remaining = New-Object System.Collections.Generic.List[object]
+    foreach ($c in @($peCandidates.ToArray())) { $remaining.Add($c) }
+    $maxGames = 3
+    while ($games.Count -lt $maxGames -and $remaining.Count -gt 0) {
+        $best = Select-ClayPotatoBestPeCandidate -Candidates @($remaining.ToArray())
+        if (-not $best) { break }
+        $key = ([string]$best.exePath).ToLowerInvariant()
+        # remove best from remaining
+        $next = New-Object System.Collections.Generic.List[object]
+        foreach ($c in $remaining) { if (([string]$c.exePath).ToLowerInvariant() -ne $key) { $next.Add($c) } }
+        $remaining = $next
+        if (-not $picked.Add($key)) { continue }
+        $cand = New-ClayPotatoGameCandidate -ExePath ([string]$best.exePath) -Source ([string]$best.source)
+        if ($cand) { $games.Add($cand) }
+    }
+    if ($remaining.Count -gt 0) { $warnings.Add("Showing $($games.Count) of $($picked.Count + $remaining.Count) discovered Direct3D candidates. Pass -GameScan <path> for a specific game.") }
+
+    if ($games.Count -eq 0) {
+        $warnings.Add('No running Direct3D game or Steam library game was found. Pass -GameScan <path> with a game .exe or folder.')
+    }
+    return New-ClayPotatoScanReport -Games @($games.ToArray()) -Warnings @($warnings.ToArray()) -SourcesUsed @('Running', 'Steam') -RequestedPath ''
+}
+
+function Format-ClayPotatoGameScanReport {
+    param($Report)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('RIGKIT Clay Potato Lab - Read-Only Game Signature & Offset Scan')
+    $sourcesText = if (@($Report.sourcesUsed).Count -gt 0) { @($Report.sourcesUsed) -join ', ' } else { 'none' }
+    $lines.Add("Scanned: $($Report.scannedAt) | Sources: $sourcesText | Games: $($Report.count)")
+    $lines.Add('Policy: read-only static PE/import and config offsets only; no live memory patch; no anti-cheat bypass; no config decryption.')
+    if (@($Report.warnings).Count -gt 0) {
+        $lines.Add('Scan notes:')
+        foreach ($w in @($Report.warnings)) { $lines.Add("  - $w") }
+    }
+    if (@($Report.games).Count -eq 0) {
+        $lines.Add('No game candidate found.')
+        return @($lines.ToArray())
+    }
+    foreach ($g in @($Report.games)) {
+        $lines.Add('')
+        $lines.Add("Game: $($g.name) [$($g.architecture)]")
+        $lines.Add("  Exe: $($g.exePath)")
+        $apiText = if (@($g.apis).Count -gt 0) { @($g.apis) -join '+' } else { 'none' }
+        $lines.Add("  Size: $($g.fileSize) bytes | APIs: $apiText | SHA256: $($g.sha256)")
+        $clay = $g.features.clayPotato
+        $ng = $g.features.noGrass
+        $clayTag = if ($clay.available) { '[OK]' } else { '[BLOCKED]' }
+        $lines.Add("  Full Clay Potato $clayTag | bias 0.00 to +$([string]$clay.biasMax) | proxy $($clay.proxy.version) | vtable[$($clay.vtableIndex)]")
+        if ($clay.available) {
+            $lines.Add("    D3D11 imports: $(@($clay.detectedImports) -join ', ')")
+        } else {
+            foreach ($b in @($clay.blockers | Select-Object -First 2)) { $lines.Add("    Reason: $b") }
+        }
+        $offsets = @($clay.importOffsets)
+        if ($offsets.Count -gt 0) {
+            foreach ($o in @($offsets | Select-Object -First 4)) {
+                $lines.Add("    Offset: $($o.function) IAT RVA $($o.iatRvaHex) file $($o.iatFileOffsetHex) hint/name RVA $($o.nameRvaHex)")
+            }
+        } else {
+            $lines.Add('    Offset: no d3d11.dll import entry detected')
+        }
+        $ngTag = if ($ng.available) { '[OK]' } elseif ($ng.status -eq 'blocked') { '[BLOCKED]' } else { '[UNAVAILABLE]' }
+        $lines.Add("  No Grass / Vegetation $ngTag | config-file feature only")
+        if ($ng.available -and $ng.selectedConfig) {
+            $lines.Add("    Config: $($ng.selectedConfig.path)")
+            $ss = @($ng.selectedConfig.sections | Where-Object { $_.name -ieq 'SystemSettings' } | Select-Object -First 1)
+            if ($ss.Count -gt 0) {
+                $lines.Add("    [SystemSettings] at line $($ss[0].line) | byte offset $($ss[0].byteOffset) | char offset $($ss[0].charOffset)")
+            } else {
+                $lines.Add('    [SystemSettings] not present yet; install would append it to the plaintext config')
+            }
+        } else {
+            foreach ($b in @($ng.blockers | Select-Object -First 2)) { $lines.Add("    Reason: $b") }
+            if (@($ng.encryptedConfigs).Count -gt 0) {
+                $lines.Add("    Encrypted config sample: $(@($ng.encryptedConfigs)[0].path)")
+            }
+        }
+        if (@($ng.detectedCvars).Count -gt 0) {
+            $lines.Add("    CVar strings detected: $(@($ng.detectedCvars) -join ', ')")
+        }
+        $matches = @($g.signatureMatches)
+        if ($matches.Count -gt 0) {
+            $lines.Add('  Signature offsets (read-only, capped per pattern):')
+            foreach ($grp in @($matches | Group-Object id | Select-Object -First 8)) {
+                $first = $grp.Group[0]
+                $lines.Add("    $($first.id) [$($first.section)] file $($first.fileOffsetHex) RVA $($first.rvaHex) $($first.encoding) x$($grp.Count)")
+            }
+        } else {
+            $lines.Add('  Signature offsets: no catalog pattern found (bounded read-only string scan)')
+        }
+    }
+    return @($lines.ToArray())
+}
+
+# ==============================================================================
+# Install planning (preview first, per-game files only)
+# ==============================================================================
+function ConvertTo-ClayPotatoBiasValue {
+    param([object]$Value)
+    $cfg = Get-ClayPotatoConfig
+    $min = [decimal]$cfg.proxy.biasMin
+    $max = [decimal]$cfg.proxy.biasMax
+    if ($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)) { return [decimal]0 }
+    $text = ([string]$Value).Trim().Replace(',', '.')
+    $parsed = [decimal]0
+    $styles = [System.Globalization.NumberStyles]::AllowLeadingSign -bor [System.Globalization.NumberStyles]::AllowDecimalPoint
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    if (-not [decimal]::TryParse($text, $styles, $inv, [ref]$parsed)) {
+        throw "Texture bias must be a number from $min to $max."
+    }
+    $rounded = [decimal]::Round($parsed, 2)
+    if ($rounded -lt $min -or $rounded -gt $max) {
+        throw "Texture bias must be from $min to $max (local D3D11 proxy range; official DXVK clamps at +1.0)."
+    }
+    return $rounded
+}
+
+function Format-ClayPotatoBiasValue {
+    param([decimal]$Value)
+    return $Value.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-ClayPotatoTextSha256 {
+    param([string]$Text)
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $bytes = $utf8.GetBytes([string]$Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($bytes)
+        $sb = New-Object System.Text.StringBuilder
+        foreach ($b in $hash) { [void]$sb.Append($b.ToString('x2')) }
+        return $sb.ToString()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-ClayPotatoProxyIniContent {
+    param($Config, [decimal]$Bias)
+    $mode = if ($Config.proxy.mode) { [string]$Config.proxy.mode } else { 'Add' }
+    $require = if ($Config.proxy.requireMips) { 1 } else { 0 }
+    $skip = if ($Config.proxy.skipComparison) { 1 } else { 0 }
+    $log = if ($Config.proxy.log) { 1 } else { 0 }
+    $section = if ($Config.proxy.iniSection) { [string]$Config.proxy.iniSection } else { 'ClayPotato' }
+    $lines = @(
+        '; RIGKIT Clay Potato Lab - generated by RIGKIT v4.0.0',
+        '; Experimental local D3D11 sampler-bias proxy. NOT official DXVK.',
+        '; Restore through RIGKIT; this file is recorded in a RIGKIT manifest.',
+        "[$section]",
+        "Bias=$(Format-ClayPotatoBiasValue -Value $Bias)",
+        "Mode=$mode",
+        "RequireMips=$require",
+        "SkipComparison=$skip",
+        "Log=$log"
+    )
+    return (($lines -join "`r`n") + "`r`n")
+}
+
+function Get-ClayPotatoNoGrassBlock {
+    param($Config = $null)
+    if (-not $Config) { $Config = Get-ClayPotatoConfig }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add([string]$Config.noGrass.markerStart)
+    $lines.Add("[$([string]$Config.noGrass.section)]")
+    foreach ($o in @($Config.noGrass.overrides)) {
+        if ($o -and $o.name) { $lines.Add("$([string]$o.name)=$([string]$o.value)") }
+    }
+    $lines.Add([string]$Config.noGrass.markerEnd)
+    return (($lines.ToArray() -join "`r`n") + "`r`n")
+}
+
+function Get-ClayPotatoEditedIniContent {
+    param([string]$Original, [string]$Block)
+    if ([string]::IsNullOrEmpty($Original)) { return $Block }
+    $sep = if ($Original.EndsWith("`n")) { '' } else { "`r`n" }
+    return ($Original + $sep + "`r`n" + $Block)
+}
+
+function Test-ClayPotatoGameRunning {
+    param([string]$TargetExe)
+    if ([string]::IsNullOrWhiteSpace($TargetExe)) { return $false }
+    try { $exeFull = Get-ClayPotatoNormalizedPath -Path $TargetExe } catch { return $false }
+    $exeName = [System.IO.Path]::GetFileNameWithoutExtension($exeFull)
+    try {
+        foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+            try {
+                if ($p.Path) {
+                    $pFull = Get-ClayPotatoNormalizedPath -Path ([string]$p.Path)
+                    if ($pFull -ieq $exeFull) { return $true }
+                }
+            } catch { }
+            if ($exeName -and ($p.ProcessName -ieq $exeName)) { return $true }
+        }
+    } catch { }
+    return $false
+}
+
+function Get-ClayPotatoManifestList {
+    param([switch]$IncludeUninstalled)
+    $dir = $script:ClayPotatoBackupDir
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return @() }
+    $files = @()
+    try { $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending) } catch { return @() }
+    foreach ($f in $files) {
+        try {
+            $m = Get-Content -LiteralPath $f.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        } catch { continue }
+        if (-not $m -or -not $m.PSObject.Properties['kind'] -or [string]$m.kind -ne 'RigKitClayPotatoManifest') { continue }
+        $uninstalled = $false
+        if ($m.PSObject.Properties['uninstalled']) { $uninstalled = [bool]$m.uninstalled }
+        if (-not $IncludeUninstalled -and $uninstalled) { continue }
+        $out.Add([pscustomobject][ordered]@{
+            manifestPath = $f.FullName
+            manifest = $m
+            active = (-not $uninstalled)
+            gameName = if ($m.PSObject.Properties['gameName']) { [string]$m.gameName } else { '' }
+            targetExe = if ($m.PSObject.Properties['targetExe']) { [string]$m.targetExe } else { '' }
+            targetDir = if ($m.PSObject.Properties['targetDir']) { [string]$m.targetDir } else { '' }
+            bias = if ($m.PSObject.Properties['bias']) { [string]$m.bias } else { '' }
+            noGrass = [bool]($m.PSObject.Properties['includeNoGrass'] -and $m.includeNoGrass)
+            installedAt = if ($m.PSObject.Properties['installedAt']) { [string]$m.installedAt } else { '' }
+            uninstalled = $uninstalled
+        })
+    }
+    return @($out.ToArray())
+}
+
+function Get-ClayPotatoActiveManifestForDir {
+    param([string]$Directory)
+    if ([string]::IsNullOrWhiteSpace($Directory)) { return $null }
+    try { $full = Get-ClayPotatoNormalizedPath -Path $Directory } catch { return $null }
+    foreach ($entry in @(Get-ClayPotatoManifestList)) {
+        try {
+            $md = Get-ClayPotatoNormalizedPath -Path ([string]$entry.manifest.targetDir)
+            if ($md -ieq $full) { return $entry }
+        } catch { continue }
+    }
+    return $null
+}
+
+function Get-ClayPotatoSafeSlug {
+    param([string]$Text, [string]$Fallback = 'game')
+    $s = ([string]$Text -replace '[^A-Za-z0-9._-]+', '_').Trim('_', '.', '-')
+    if (-not $s) { $s = $Fallback }
+    if ($s.Length -gt 40) { $s = $s.Substring(0, 40).TrimEnd('_', '.', '-') }
+    if (-not $s) { $s = 'game' }
+    return $s
+}
+
+function New-ClayPotatoInstallPlan {
+    param(
+        $Game,
+        [object]$Bias = 0,
+        [switch]$IncludeNoGrass
+    )
+    if (-not $Game -or -not $Game.PSObject.Properties['exePath'] -or [string]::IsNullOrWhiteSpace([string]$Game.exePath)) {
+        throw 'A game target is required.'
+    }
+    try { $exe = Get-ClayPotatoNormalizedPath -Path ([string]$Game.exePath) } catch { throw 'Invalid game executable path.' }
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Game executable not found: $exe" }
+    $targetDir = Split-Path -Parent $exe
+    $gameName = if ($Game.PSObject.Properties['name'] -and $Game.name) { [string]$Game.name } else { [System.IO.Path]::GetFileNameWithoutExtension($exe) }
+    $cfg = Get-ClayPotatoConfig
+    $biasValue = ConvertTo-ClayPotatoBiasValue -Value $Bias
+    $biasText = Format-ClayPotatoBiasValue -Value $biasValue
+
+    $features = Get-ClayPotatoFeatureReport -Candidate $Game -Config $cfg
+    $clay = $features.clayPotato
+    $ng = $features.noGrass
+    $blockers = New-Object System.Collections.Generic.List[string]
+    $warnings = New-Object System.Collections.Generic.List[string]
+
+    foreach ($b in @($clay.blockers)) { if ($b) { $blockers.Add([string]$b) } }
+    if (-not (Test-ClayPotatoSafeGameDir -Directory $targetDir)) {
+        $blockers.Add('Refusing to write into a Windows system directory.')
+    }
+    if (Test-ClayPotatoGameRunning -TargetExe $exe) {
+        $blockers.Add('The game executable is currently running. Close the game before installing.')
+    }
+    $activeManifest = Get-ClayPotatoActiveManifestForDir -Directory $targetDir
+    if ($activeManifest) {
+        $blockers.Add('A RIGKIT Clay Potato manifest is already active for this folder. Restore it before installing again.')
+    }
+
+    $proxyFileName = if ($cfg.proxy.fileName) { [string]$cfg.proxy.fileName } else { 'd3d11.dll' }
+    $iniFileName = if ($cfg.proxy.iniFileName) { [string]$cfg.proxy.iniFileName } else { 'claypotato.ini' }
+    $allowedWrapper = @($proxyFileName.ToLowerInvariant(), $iniFileName.ToLowerInvariant())
+    $required = New-Object System.Collections.Generic.List[object]
+    $conflicts = New-Object System.Collections.Generic.List[object]
+
+    $proxyInfo = $clay.proxy
+    $required.Add([pscustomobject][ordered]@{
+        name = $proxyFileName
+        kind = 'proxy'
+        sourcePath = [string]$proxyInfo.path
+        expectedSha256 = [string]$proxyInfo.expectedSha256
+        content = ''
+        destinationPath = (Join-Path $targetDir $proxyFileName)
+    })
+    $iniContent = Get-ClayPotatoProxyIniContent -Config $cfg -Bias $biasValue
+    $required.Add([pscustomobject][ordered]@{
+        name = $iniFileName
+        kind = 'ini'
+        sourcePath = ''
+        expectedSha256 = (Get-ClayPotatoTextSha256 -Text $iniContent)
+        content = $iniContent
+        destinationPath = (Join-Path $targetDir $iniFileName)
+    })
+    foreach ($rf in $required) {
+        $dest = [string]$rf.destinationPath
+        if (-not (Test-ClayPotatoPathWithin -Path $dest -Parent $targetDir)) {
+            $blockers.Add("Destination escaped the game folder: $dest")
+            continue
+        }
+        if (Test-Path -LiteralPath $dest) {
+            $isDir = Test-Path -LiteralPath $dest -PathType Container
+            $isReparse = $false
+            $size = [int64]0
+            $hash = ''
+            if (-not $isDir) {
+                $fi = Get-Item -LiteralPath $dest -ErrorAction SilentlyContinue
+                if ($fi) {
+                    $size = [int64]$fi.Length
+                    $isReparse = (($fi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                }
+                $hash = Get-ClayPotatoSha256 -Path $dest
+            }
+            if ($isReparse) {
+                $blockers.Add("Existing $($rf.name) is a reparse point. RIGKIT refuses to overwrite it.")
+            } elseif ($isDir) {
+                $blockers.Add("Existing $($rf.name) is a directory, not a file. RIGKIT refuses to replace it.")
+            }
+            $conflicts.Add([pscustomobject][ordered]@{
+                name = [string]$rf.name
+                path = $dest
+                isDirectory = [bool]$isDir
+                isReparsePoint = [bool]$isReparse
+                sizeBytes = $size
+                sha256 = $hash
+            })
+        }
+    }
+
+    $configEdit = $null
+    if ($IncludeNoGrass) {
+        if (-not $ng.available -or -not $ng.selectedConfig) {
+            foreach ($b in @($ng.blockers)) { if ($b) { $blockers.Add("No Grass unavailable: $([string]$b)") } }
+            if (@($ng.blockers).Count -eq 0) { $blockers.Add('No Grass unavailable: no plaintext Engine.ini config was found.') }
+        } else {
+            $cfgPath = [string]$ng.selectedConfig.path
+            if (-not (Test-ClayPotatoPlainTextFile -Path $cfgPath)) {
+                $blockers.Add('Selected Engine.ini is not readable plaintext; no-grass editing is blocked.')
+            } elseif ([string]$ng.selectedConfig.fileName -ine 'Engine.ini') {
+                $blockers.Add('Selected config is not Engine.ini; no-grass editing is blocked.')
+            } else {
+                $originalText = ''
+                try { $originalText = [System.IO.File]::ReadAllText($cfgPath) } catch { $blockers.Add("Could not read selected Engine.ini: $($_.Exception.Message)") }
+                if ($originalText.Contains([string]$cfg.noGrass.markerStart)) {
+                    $blockers.Add('A RIGKIT no-grass block already exists in the selected Engine.ini.')
+                } else {
+                    $block = Get-ClayPotatoNoGrassBlock -Config $cfg
+                    $editedText = Get-ClayPotatoEditedIniContent -Original $originalText -Block $block
+                    $fi = Get-Item -LiteralPath $cfgPath -ErrorAction SilentlyContinue
+                    $utf8Probe = New-Object System.Text.UTF8Encoding($false)
+                    $configEdit = [pscustomobject][ordered]@{
+                        name = [System.IO.Path]::GetFileName($cfgPath)
+                        path = $cfgPath
+                        directory = Split-Path -Parent $cfgPath
+                        source = [string]$ng.selectedConfig.source
+                        section = [string]$cfg.noGrass.section
+                        originalText = $originalText
+                        editedText = $editedText
+                        originalSha256 = Get-ClayPotatoSha256 -Path $cfgPath
+                        originalSizeBytes = if ($fi) { [int64]$fi.Length } else { [int64]0 }
+                        editedSha256 = Get-ClayPotatoTextSha256 -Text $editedText
+                        editedSizeBytes = [int64]$utf8Probe.GetByteCount($editedText)
+                        backupName = 'Engine.ini'
+                    }
+                }
+            }
+        }
+    }
+
+    $warnings.Add('Experimental and educational only. Full Clay Potato uses a local unsigned d3d11.dll proxy, NOT official DXVK.')
+    $warnings.Add('Anti-cheat and online game policies may reject local proxy DLLs. Use only on games you own and accept the risk.')
+    $warnings.Add('Overlays (Steam, Discord, RTSS, MSI Afterburner, Game Bar) can conflict with the local d3d11.dll proxy.')
+    $warnings.Add('Texture bias changes mip sampling only. Native resolution is preserved; no resolution scaling or automatic clay preset is applied.')
+    $warnings.Add('Results vary by game and no FPS gain is promised. Close the game before installing; restart it after install.')
+    if ($biasValue -eq 0) {
+        $warnings.Add('Bias is 0.00: the proxy will be installed but left in passthrough mode (vtable not patched).')
+    } else {
+        $warnings.Add("Texture bias +$biasText will be written to $iniFileName. Valid local proxy range is 0.00 to +$([string]$cfg.proxy.biasMax); the DLL clamps MipLODBias to -16.0 to +15.99.")
+    }
+    if ($IncludeNoGrass -and $configEdit) {
+        $warnings.Add("No Grass will append a marked [$($cfg.noGrass.section)] block to the plaintext config: $($configEdit.path)")
+        $warnings.Add('No Grass removes field grass/foliage assets through UE4 cvars only. Results vary by game; some games may ignore cvars or regenerate configs on launch.')
+    }
+    if ($conflicts.Count -gt 0) {
+        $warnings.Add('Existing wrapper file(s) will be backed up and replaced only after explicit OVERWRITE approval. Restore brings the backed-up files back.')
+    }
+    $warnings.Add('Files are written only inside the selected game folder and the selected plaintext Engine.ini. RIGKIT never writes to System32 or SysWOW64.')
+    if ($ng.encryptedEngineDetected -and -not $IncludeNoGrass) {
+        $warnings.Add('Encrypted UE4 config (.ini.Encrypt) detected. No Grass stays blocked for encrypted profiles; RIGKIT never decrypts or bypasses them.')
+    }
+
+    $canInstall = [bool]($blockers.Count -eq 0)
+    return [pscustomobject][ordered]@{
+        kind = 'RigKitClayPotatoInstallPlan'
+        game = $Game
+        gameName = $gameName
+        targetExe = $exe
+        targetDir = $targetDir
+        architecture = [string]$Game.architecture
+        apis = @($Game.apis)
+        bias = $biasText
+        biasValue = $biasValue
+        includeNoGrass = [bool]$IncludeNoGrass
+        featureReport = $features
+        proxy = $proxyInfo
+        requiredFiles = @($required.ToArray())
+        conflicts = @($conflicts.ToArray())
+        configEdit = $configEdit
+        warnings = @($warnings.ToArray())
+        blockers = @($blockers.ToArray())
+        canInstall = $canInstall
+        requiresOverwrite = [bool]($conflicts.Count -gt 0)
+        readyToInstall = [bool]$canInstall
+        activeManifest = $activeManifest
+        allowedWrapperNames = @($allowedWrapper)
+    }
+}
+
+function Format-ClayPotatoInstallPlan {
+    param($Plan)
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Plan) { return @('No Clay Potato install plan available.') }
+    $lines.Add('RIGKIT Clay Potato Lab - Install Preview (read-only)')
+    $lines.Add("Game: $($Plan.gameName) [$($Plan.architecture)]")
+    $lines.Add("Target: $($Plan.targetExe)")
+    $lines.Add("Texture bias: +$($Plan.bias) (local D3D11 proxy; vtable[$($Plan.proxy.vtableIndex)])")
+    $lines.Add("No Grass / Vegetation: $(if ($Plan.includeNoGrass) { 'ON (plaintext Engine.ini block)' } else { 'OFF' })")
+    $lines.Add('')
+    $lines.Add('Files:')
+    foreach ($rf in @($Plan.requiredFiles)) {
+        $tag = if ($rf.kind -eq 'proxy') { '[PROXY DLL]' } else { '[INI]' }
+        $lines.Add("  $tag $($rf.name) -> $($rf.destinationPath)")
+    }
+    if ($Plan.configEdit) {
+        $lines.Add("  [CONFIG] $($Plan.configEdit.name) -> $($Plan.configEdit.path)")
+        $lines.Add("    section [$($Plan.configEdit.section)], marker block appended; original config is backed up.")
+    }
+    if (@($Plan.conflicts).Count -gt 0) {
+        $lines.Add('')
+        $lines.Add('Existing files that need OVERWRITE approval:')
+        foreach ($c in @($Plan.conflicts)) {
+            $lines.Add("  [CONFLICT] $($c.name) ($($c.sizeBytes) bytes) sha256 $($c.sha256)")
+        }
+    }
+    if (@($Plan.blockers).Count -gt 0) {
+        $lines.Add('')
+        $lines.Add('Blockers:')
+        foreach ($b in @($Plan.blockers)) { $lines.Add("  [BLOCKED] $b") }
+    }
+    if (@($Plan.warnings).Count -gt 0) {
+        $lines.Add('')
+        $lines.Add('Warnings:')
+        foreach ($w in @($Plan.warnings)) { $lines.Add("  [WARN] $w") }
+    }
+    $lines.Add('')
+    if ($Plan.canInstall) {
+        if ($Plan.requiresOverwrite) {
+            $lines.Add('Status: READY - existing wrapper files require typed OVERWRITE approval plus typed CLAY confirmation.')
+        } else {
+            $lines.Add('Status: READY - install requires typed CLAY confirmation.')
+        }
+    } else {
+        $lines.Add('Status: BLOCKED - resolve the blockers above before installing.')
+    }
+    $lines.Add('Preview only: nothing has been written yet.')
+    return @($lines.ToArray())
+}
+
+function Invoke-ClayPotatoInstall {
+    param(
+        $Plan,
+        [switch]$Approved,
+        [string]$ConfirmToken = '',
+        [switch]$AllowOverwrite
+    )
+    $report = [ordered]@{
+        ok = $false
+        error = ''
+        manifestPath = ''
+        targetExe = ''
+        targetDir = ''
+        bias = ''
+        includeNoGrass = $false
+        filesWritten = 0
+        configEdited = $false
+        backedUp = 0
+        results = @()
+    }
+    $written = New-Object System.Collections.Generic.List[object]
+    $backupDir = ''
+    try {
+        if (-not $Approved) { throw 'Install refused: the explicit -Approved switch is required.' }
+        $cfg = Get-ClayPotatoConfig
+        $expectedToken = if ($cfg.safety.confirmationToken) { [string]$cfg.safety.confirmationToken } else { 'CLAY' }
+        if (([string]$ConfirmToken).Trim().ToUpperInvariant() -ne $expectedToken.ToUpperInvariant()) {
+            throw "Install refused: typed $expectedToken confirmation is required."
+        }
+        if (-not $Plan -or -not $Plan.PSObject.Properties['kind'] -or [string]$Plan.kind -ne 'RigKitClayPotatoInstallPlan') {
+            throw 'Install refused: a valid preview plan is required.'
+        }
+        $freshCand = New-ClayPotatoGameCandidate -ExePath ([string]$Plan.targetExe) -Source 'PlanRevalidate'
+        if (-not $freshCand) { throw 'Install refused: could not re-validate the selected game executable.' }
+        $fresh = New-ClayPotatoInstallPlan -Game $freshCand -Bias ([string]$Plan.bias) -IncludeNoGrass:([bool]$Plan.includeNoGrass)
+        $report.targetExe = [string]$fresh.targetExe
+        $report.targetDir = [string]$fresh.targetDir
+        $report.bias = [string]$fresh.bias
+        $report.includeNoGrass = [bool]$fresh.includeNoGrass
+        if (-not $fresh.canInstall) {
+            throw "Install refused: $(@($fresh.blockers) -join '; ')"
+        }
+        if (@($fresh.conflicts).Count -gt 0 -and -not $AllowOverwrite) {
+            throw 'Install refused: existing wrapper file(s) would be overwritten. Explicit overwrite approval is required.'
+        }
+        foreach ($rf in @($fresh.requiredFiles)) {
+            if (-not (Test-ClayPotatoPathWithin -Path ([string]$rf.destinationPath) -Parent ([string]$fresh.targetDir))) {
+                throw 'Install refused: a destination path escaped the selected game folder.'
+            }
+            if (@($fresh.allowedWrapperNames) -notcontains ([string]$rf.name).ToLowerInvariant()) {
+                throw "Install refused: unexpected wrapper file name '$($rf.name)'."
+            }
+        }
+        if ($fresh.configEdit) {
+            $cePath = [string]$fresh.configEdit.path
+            if (-not (Test-ClayPotatoSafeGameDir -Directory (Split-Path -Parent $cePath))) {
+                throw 'Install refused: config target is not in a safe folder.'
+            }
+            if (-not (Test-ClayPotatoPlainTextFile -Path $cePath)) {
+                throw 'Install refused: selected Engine.ini is no longer plaintext.'
+            }
+        }
+
+        $backupRoot = $script:ClayPotatoBackupDir
+        if (-not (Test-Path -LiteralPath $backupRoot -PathType Container)) {
+            New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
+        }
+        $slug = Get-ClayPotatoSafeSlug -Text ([string]$fresh.gameName) -Fallback ([System.IO.Path]::GetFileNameWithoutExtension([string]$fresh.targetExe))
+        $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+        $manifestPath = Join-Path $backupRoot "${slug}_${ts}.json"
+        $suffix = 2
+        while (Test-Path -LiteralPath $manifestPath) {
+            $manifestPath = Join-Path $backupRoot "${slug}_${ts}_${suffix}.json"
+            $suffix++
+        }
+        $backupLeaf = [System.IO.Path]::GetFileNameWithoutExtension($manifestPath) + '_files'
+        $conflictMap = @{}
+        if (@($fresh.conflicts).Count -gt 0) {
+            $backupDir = Join-Path $backupRoot $backupLeaf
+            New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+            foreach ($c in @($fresh.conflicts)) {
+                if ($c.isDirectory) { throw "Install refused: '$($c.name)' is a directory, not a file." }
+                if ($c.isReparsePoint) { throw "Install refused: '$($c.name)' is a reparse point." }
+                $backupDest = Join-Path $backupDir ([string]$c.name)
+                Copy-Item -LiteralPath ([string]$c.path) -Destination $backupDest -Force -ErrorAction Stop
+                if (-not (Test-Path -LiteralPath $backupDest -PathType Leaf)) {
+                    throw "Could not back up existing '$($c.name)'."
+                }
+                $conflictMap[[string]$c.name] = $backupDest
+                $report.backedUp = [int]$report.backedUp + 1
+            }
+        }
+        $configBackupPath = ''
+        if ($fresh.configEdit) {
+            if (-not $backupDir) {
+                $backupDir = Join-Path $backupRoot $backupLeaf
+                New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+            }
+            $configBackupPath = Join-Path $backupDir ([string]$fresh.configEdit.backupName)
+            Copy-Item -LiteralPath ([string]$fresh.configEdit.path) -Destination $configBackupPath -Force -ErrorAction Stop
+            if (-not (Test-Path -LiteralPath $configBackupPath -PathType Leaf)) {
+                throw 'Could not back up the selected Engine.ini.'
+            }
+            $report.backedUp = [int]$report.backedUp + 1
+        }
+
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $fileEntries = New-Object System.Collections.Generic.List[object]
+        $resultList = New-Object System.Collections.Generic.List[object]
+        foreach ($rf in @($fresh.requiredFiles)) {
+            $name = [string]$rf.name
+            $destPath = [string]$rf.destinationPath
+            $isConflict = @($fresh.conflicts | Where-Object { $_.name -ieq $name }).Count -gt 0
+            $action = if ($isConflict) { 'replaced' } else { 'added' }
+            $backupPath = ''
+            $backupRel = ''
+            $origHash = ''
+            $origSize = [int64]0
+            if ($isConflict) {
+                $backupPath = [string]$conflictMap[$name]
+                $origHash = Get-ClayPotatoSha256 -Path $backupPath
+                $origSize = [int64](Get-Item -LiteralPath $backupPath -ErrorAction Stop).Length
+                $backupRel = "Backups\ClayPotato\$backupLeaf\$name"
+            }
+            if ($rf.kind -eq 'proxy') {
+                $srcPath = [string]$rf.sourcePath
+                if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
+                    throw "Pinned proxy DLL is missing: $srcPath"
+                }
+                $srcHash = Get-ClayPotatoSha256 -Path $srcPath
+                if ($srcHash -ine [string]$rf.expectedSha256) {
+                    throw 'Install refused: proxy DLL SHA256 does not match the pinned config.'
+                }
+                Copy-Item -LiteralPath $srcPath -Destination $destPath -Force -ErrorAction Stop
+                $destHash = Get-ClayPotatoSha256 -Path $destPath
+                if ($destHash -ine [string]$rf.expectedSha256) {
+                    throw 'Install failed: copied proxy DLL SHA256 verification failed.'
+                }
+            } else {
+                [System.IO.File]::WriteAllText($destPath, [string]$rf.content, $utf8)
+            }
+            $newHash = Get-ClayPotatoSha256 -Path $destPath
+            $newSize = [int64](Get-Item -LiteralPath $destPath -ErrorAction Stop).Length
+            $written.Add([pscustomobject]@{ path = $destPath; action = $action; backupPath = $backupPath })
+            $fileEntries.Add([pscustomobject][ordered]@{
+                name = $name
+                kind = [string]$rf.kind
+                action = $action
+                installedSha256 = $newHash
+                installedSizeBytes = $newSize
+                originalSha256 = $origHash
+                originalSizeBytes = $origSize
+                backupFile = $backupRel
+            })
+            $resultList.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$rf.kind; action = $action; ok = $true; sizeBytes = $newSize })
+            $report.filesWritten = [int]$report.filesWritten + 1
+        }
+
+        $configEntries = New-Object System.Collections.Generic.List[object]
+        if ($fresh.configEdit) {
+            $ce = $fresh.configEdit
+            [System.IO.File]::WriteAllText([string]$ce.path, [string]$ce.editedText, $utf8)
+            $newHash = Get-ClayPotatoSha256 -Path ([string]$ce.path)
+            $newSize = [int64](Get-Item -LiteralPath ([string]$ce.path) -ErrorAction Stop).Length
+            $written.Add([pscustomobject]@{ path = [string]$ce.path; action = 'modified'; backupPath = $configBackupPath })
+            $configEntries.Add([pscustomobject][ordered]@{
+                name = [string]$ce.name
+                kind = 'config'
+                action = 'modified'
+                path = [string]$ce.path
+                installedSha256 = $newHash
+                installedSizeBytes = $newSize
+                originalSha256 = [string]$ce.originalSha256
+                originalSizeBytes = [int64]$ce.originalSizeBytes
+                backupFile = "Backups\ClayPotato\$backupLeaf\$([string]$ce.backupName)"
+            })
+            $resultList.Add([pscustomobject][ordered]@{ name = [string]$ce.name; kind = 'config'; action = 'modified'; ok = $true; sizeBytes = $newSize })
+            $report.configEdited = $true
+        }
+
+        $manifest = [pscustomobject][ordered]@{
+            kind = 'RigKitClayPotatoManifest'
+            schemaVersion = 1
+            experimental = $true
+            educationalOnly = $true
+            gameName = [string]$fresh.gameName
+            targetExe = [string]$fresh.targetExe
+            targetDir = [string]$fresh.targetDir
+            architecture = [string]$fresh.architecture
+            bias = [string]$fresh.bias
+            includeNoGrass = [bool]$fresh.includeNoGrass
+            noGrassMarkers = @{
+                start = [string]$cfg.noGrass.markerStart
+                end = [string]$cfg.noGrass.markerEnd
+            }
+            proxyVersion = [string]$fresh.proxy.version
+            proxySha256 = [string]$fresh.proxy.expectedSha256
+            installedAt = (Get-Date).ToString('o')
+            installedBy = 'RIGKIT v4.0.0'
+            uninstalled = $false
+            uninstalledAt = ''
+            files = @($fileEntries.ToArray())
+            configEdits = @($configEntries.ToArray())
+        }
+        [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 8), $utf8)
+        $report.ok = $true
+        $report.manifestPath = $manifestPath
+        $report.results = @($resultList.ToArray())
+        Write-ClayPotatoLog "Installed Clay Potato proxy bias=+$($fresh.bias) noGrass=$($fresh.includeNoGrass) into $($fresh.targetDir) for $($fresh.gameName); manifest $manifestPath; files=$($fileEntries.Count); configEdits=$($configEntries.Count); backedUp=$($report.backedUp)"
+        return [pscustomobject]$report
+    } catch {
+        $err = $_.Exception.Message
+        $rollbackOk = $true
+        for ($i = $written.Count - 1; $i -ge 0; $i--) {
+            $w = $written[$i]
+            try {
+                if (($w.action -eq 'replaced' -or $w.action -eq 'modified') -and $w.backupPath -and (Test-Path -LiteralPath $w.backupPath -PathType Leaf)) {
+                    Copy-Item -LiteralPath $w.backupPath -Destination $w.path -Force -ErrorAction Stop
+                } elseif ($w.action -eq 'added') {
+                    if (Test-Path -LiteralPath $w.path) {
+                        Remove-Item -LiteralPath $w.path -Force -ErrorAction Stop
+                    }
+                }
+            } catch {
+                $rollbackOk = $false
+                Write-ClayPotatoLog "Rollback warning for $($w.path): $($_.Exception.Message)"
+            }
+        }
+        if ($backupDir -and (Test-Path -LiteralPath $backupDir)) {
+            if ($rollbackOk) {
+                Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+            } else {
+                Write-ClayPotatoLog "Rollback incomplete; original backup files kept at $backupDir"
+            }
+        }
+        $report.ok = $false
+        $report.error = $err
+        Write-ClayPotatoLog "Install failed: $err"
+        return [pscustomobject]$report
+    }
+}
+
+function Resolve-ClayPotatoBackupFile {
+    param([string]$Root, [string]$BackupRel, [string]$BackupRoot)
+    if ([string]::IsNullOrWhiteSpace($BackupRel) -or [System.IO.Path]::IsPathRooted($BackupRel)) { return '' }
+    try {
+        $full = Get-ClayPotatoNormalizedPath -Path (Join-Path $Root $BackupRel)
+        if (-not (Test-ClayPotatoPathWithin -Path $full -Parent $BackupRoot)) { return '' }
+        return $full
+    } catch {
+        return ''
+    }
+}
+
+function Get-ClayPotatoRestoreActions {
+    param($Manifest)
+    $actions = New-Object System.Collections.Generic.List[object]
+    if (-not $Manifest) { return @() }
+    $root = $script:ClayPotatoRoot
+    $backupRoot = $script:ClayPotatoBackupDir
+    $targetDir = [string]$Manifest.targetDir
+    $targetOk = Test-ClayPotatoSafeGameDir -Directory $targetDir
+    $cfg = Get-ClayPotatoConfig
+    $proxyFileName = if ($cfg.proxy.fileName) { [string]$cfg.proxy.fileName } else { 'd3d11.dll' }
+    $iniFileName = if ($cfg.proxy.iniFileName) { [string]$cfg.proxy.iniFileName } else { 'claypotato.ini' }
+    $allowedWrapper = @($proxyFileName.ToLowerInvariant(), $iniFileName.ToLowerInvariant())
+
+    foreach ($f in @($Manifest.files)) {
+        if (-not $f) { continue }
+        $name = [string]$f.name
+        $action = ([string]$f.action).ToLowerInvariant()
+        if ($allowedWrapper -notcontains $name.ToLowerInvariant()) {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = ''; backupPath = ''; reason = 'Unexpected file name in manifest; skipped.'; installedSha256 = '' })
+            continue
+        }
+        if (-not $targetOk) {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = ''; backupPath = ''; reason = 'Target folder is not a safe game folder.'; installedSha256 = '' })
+            continue
+        }
+        $destPath = Join-Path $targetDir $name
+        if (-not (Test-ClayPotatoPathWithin -Path $destPath -Parent $targetDir)) {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = ''; backupPath = ''; reason = 'Destination escaped the game folder.'; installedSha256 = '' })
+            continue
+        }
+        $installedSha = if ($f.PSObject.Properties['installedSha256']) { [string]$f.installedSha256 } else { '' }
+        if ($action -eq 'added') {
+            if (-not (Test-Path -LiteralPath $destPath)) {
+                $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'missing'; destinationPath = $destPath; backupPath = ''; reason = 'File is already absent.'; installedSha256 = $installedSha })
+            } else {
+                $currentHash = Get-ClayPotatoSha256 -Path $destPath
+                if ($installedSha -and ($currentHash -ine $installedSha)) {
+                    $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = ''; reason = 'File changed after install; left in place.'; installedSha256 = $installedSha })
+                } else {
+                    $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'remove'; destinationPath = $destPath; backupPath = ''; reason = 'Remove RIGKIT-added file.'; installedSha256 = $installedSha })
+                }
+            }
+        } elseif ($action -eq 'replaced') {
+            $backupRel = if ($f.PSObject.Properties['backupFile']) { [string]$f.backupFile } else { '' }
+            $backupPath = Resolve-ClayPotatoBackupFile -Root $root -BackupRel $backupRel -BackupRoot $backupRoot
+            if (-not $backupPath) {
+                $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = ''; reason = 'Backup path in manifest is invalid.'; installedSha256 = $installedSha })
+                continue
+            }
+            if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
+                $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Original backup file is missing.'; installedSha256 = $installedSha })
+                continue
+            }
+            $origSha = if ($f.PSObject.Properties['originalSha256']) { [string]$f.originalSha256 } else { '' }
+            if ($origSha) {
+                $backupHash = Get-ClayPotatoSha256 -Path $backupPath
+                if ($backupHash -ine $origSha) {
+                    $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Backup file hash does not match the manifest.'; installedSha256 = $installedSha })
+                    continue
+                }
+            }
+            if (Test-Path -LiteralPath $destPath -PathType Leaf) {
+                $currentHash = Get-ClayPotatoSha256 -Path $destPath
+                if ($installedSha -and ($currentHash -ine $installedSha)) {
+                    $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Wrapper file changed after install; original backup not restored over it.'; installedSha256 = $installedSha })
+                    continue
+                }
+            }
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'restore'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Restore original file from RIGKIT backup.'; installedSha256 = $installedSha })
+        } else {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = ''; reason = 'Unknown manifest action; skipped.'; installedSha256 = $installedSha })
+        }
+    }
+
+    foreach ($ce in @($Manifest.configEdits)) {
+        if (-not $ce) { continue }
+        $name = [string]$ce.name
+        $destPath = [string]$ce.path
+        $action = ([string]$ce.action).ToLowerInvariant()
+        $installedSha = if ($ce.PSObject.Properties['installedSha256']) { [string]$ce.installedSha256 } else { '' }
+        if ($action -ne 'modified') {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = ''; reason = 'Unknown config edit action; skipped.'; installedSha256 = $installedSha })
+            continue
+        }
+        $destDir = ''
+        try { $destDir = Split-Path -Parent $destPath } catch { $destDir = '' }
+        if (-not $destPath -or [System.IO.Path]::GetFileName($destPath) -ine 'Engine.ini' -or -not (Test-ClayPotatoSafeGameDir -Directory $destDir)) {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = ''; reason = 'Config target path is invalid or unsafe.'; installedSha256 = $installedSha })
+            continue
+        }
+        $backupRel = if ($ce.PSObject.Properties['backupFile']) { [string]$ce.backupFile } else { '' }
+        $backupPath = Resolve-ClayPotatoBackupFile -Root $root -BackupRel $backupRel -BackupRoot $backupRoot
+        if (-not $backupPath -or -not (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
+            $actions.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Original Engine.ini backup is missing or invalid.'; installedSha256 = $installedSha })
+            continue
+        }
+        $origSha = if ($ce.PSObject.Properties['originalSha256']) { [string]$ce.originalSha256 } else { '' }
+        if ($origSha) {
+            $backupHash = Get-ClayPotatoSha256 -Path $backupPath
+            if ($backupHash -ine $origSha) {
+                $actions.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Engine.ini backup hash does not match the manifest.'; installedSha256 = $installedSha })
+                continue
+            }
+        }
+        if (Test-Path -LiteralPath $destPath -PathType Leaf) {
+            $currentHash = Get-ClayPotatoSha256 -Path $destPath
+            if ($installedSha -and ($currentHash -ine $installedSha)) {
+                $actions.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; action = $action; status = 'blocked'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Engine.ini changed after install; original backup not restored over it.'; installedSha256 = $installedSha })
+                continue
+            }
+        }
+        $actions.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; action = $action; status = 'restore'; destinationPath = $destPath; backupPath = $backupPath; reason = 'Restore original Engine.ini from RIGKIT backup.'; installedSha256 = $installedSha })
+    }
+    return @($actions.ToArray())
+}
+
+function Get-ClayPotatoRestorePreview {
+    param([string]$ManifestPath)
+    $lines = New-Object System.Collections.Generic.List[string]
+    $preview = [ordered]@{ ok = $false; error = ''; manifest = $null; manifestPath = $ManifestPath; actions = @(); lines = @() }
+    if ([string]::IsNullOrWhiteSpace($ManifestPath) -or -not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        $preview.error = "Manifest not found: $ManifestPath"
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    try {
+        $m = Get-Content -LiteralPath $ManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        $preview.error = "Could not parse manifest: $($_.Exception.Message)"
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    if (-not $m -or -not $m.PSObject.Properties['kind'] -or [string]$m.kind -ne 'RigKitClayPotatoManifest') {
+        $preview.error = 'Not a RIGKIT Clay Potato manifest.'
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    $preview.manifest = $m
+    $lines.Add('RIGKIT Clay Potato Lab - Restore Preview (read-only)')
+    $lines.Add("Game: $($m.gameName)")
+    $lines.Add("Target: $($m.targetExe)")
+    $lines.Add("Texture bias: +$([string]$m.bias) | No Grass: $(if ($m.includeNoGrass) { 'ON' } else { 'OFF' })")
+    if ($m.PSObject.Properties['uninstalled'] -and [bool]$m.uninstalled) {
+        $lines.Add('Status: this manifest is already marked as uninstalled.')
+    }
+    $actions = @(Get-ClayPotatoRestoreActions -Manifest $m)
+    $preview.actions = @($actions)
+    foreach ($a in $actions) {
+        switch ($a.status) {
+            'remove' { $lines.Add("  [REMOVE]  $($a.name) - RIGKIT-added file") }
+            'restore' { $lines.Add("  [RESTORE] $($a.name) - restore original from backup") }
+            'missing' { $lines.Add("  [SKIP]    $($a.name) - already absent") }
+            'blocked' { $lines.Add("  [BLOCKED] $($a.name) - $($a.reason)") }
+            default { $lines.Add("  [SKIP]    $($a.name) - $($a.reason)") }
+        }
+    }
+    $lines.Add('Only files recorded in this RIGKIT manifest are touched. Other DLLs, mods, or revival files are left alone.')
+    $lines.Add('Preview only: nothing has been removed or restored yet.')
+    $preview.ok = $true
+    $preview.lines = @($lines.ToArray())
+    return [pscustomobject]$preview
+}
+
+function Invoke-ClayPotatoRestore {
+    param(
+        [string]$ManifestPath,
+        [switch]$Approved,
+        [string]$ConfirmToken = ''
+    )
+    $report = [ordered]@{
+        ok = $false
+        error = ''
+        manifestPath = $ManifestPath
+        targetExe = ''
+        targetDir = ''
+        removed = 0
+        restored = 0
+        missing = 0
+        blocked = 0
+        failed = 0
+        results = @()
+    }
+    try {
+        if (-not $Approved) { throw 'Restore refused: the explicit -Approved switch is required.' }
+        $cfg = Get-ClayPotatoConfig
+        $expectedToken = if ($cfg.safety.restoreToken) { [string]$cfg.safety.restoreToken } else { 'RESTORE' }
+        if (([string]$ConfirmToken).Trim().ToUpperInvariant() -ne $expectedToken.ToUpperInvariant()) {
+            throw "Restore refused: typed $expectedToken confirmation is required."
+        }
+        if ([string]::IsNullOrWhiteSpace($ManifestPath) -or -not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+            throw "Manifest not found: $ManifestPath"
+        }
+        try {
+            $m = Get-Content -LiteralPath $ManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            throw "Could not parse manifest: $($_.Exception.Message)"
+        }
+        if (-not $m -or -not $m.PSObject.Properties['kind'] -or [string]$m.kind -ne 'RigKitClayPotatoManifest') {
+            throw 'Restore refused: not a RIGKIT Clay Potato manifest.'
+        }
+        $targetDir = [string]$m.targetDir
+        $targetExe = if ($m.PSObject.Properties['targetExe']) { [string]$m.targetExe } else { '' }
+        $report.targetDir = $targetDir
+        $report.targetExe = $targetExe
+        if (-not (Test-ClayPotatoSafeGameDir -Directory $targetDir)) {
+            throw 'Restore refused: target folder is not a safe game folder.'
+        }
+        if (-not (Test-Path -LiteralPath $targetDir -PathType Container)) {
+            throw "Restore refused: game folder no longer exists: $targetDir"
+        }
+        if ($targetExe -and (Test-ClayPotatoGameRunning -TargetExe $targetExe)) {
+            throw 'Restore refused: the game is currently running. Close it first.'
+        }
+        $actions = @(Get-ClayPotatoRestoreActions -Manifest $m)
+        $results = New-Object System.Collections.Generic.List[object]
+        foreach ($a in $actions) {
+            $res = [ordered]@{ name = $a.name; kind = $a.kind; action = $a.action; status = ''; ok = $false; message = '' }
+            try {
+                if ($a.status -eq 'remove') {
+                    if (-not (Test-ClayPotatoPathWithin -Path ([string]$a.destinationPath) -Parent $targetDir)) {
+                        throw 'Destination escaped the game folder.'
+                    }
+                    Remove-Item -LiteralPath ([string]$a.destinationPath) -Force -ErrorAction Stop
+                    if (Test-Path -LiteralPath ([string]$a.destinationPath)) { throw 'File was not removed.' }
+                    $res.status = 'removed'; $res.ok = $true; $res.message = 'RIGKIT-added file removed.'
+                    $report.removed = [int]$report.removed + 1
+                } elseif ($a.status -eq 'restore') {
+                    if ($a.kind -eq 'config') {
+                        if ([System.IO.Path]::GetFileName([string]$a.destinationPath) -ine 'Engine.ini' -or -not (Test-ClayPotatoSafeGameDir -Directory (Split-Path -Parent ([string]$a.destinationPath)))) {
+                            throw 'Config target escaped the safe game profile folder.'
+                        }
+                    } elseif (-not (Test-ClayPotatoPathWithin -Path ([string]$a.destinationPath) -Parent $targetDir)) {
+                        throw 'Destination escaped the game folder.'
+                    }
+                    if (-not (Test-Path -LiteralPath ([string]$a.backupPath) -PathType Leaf)) {
+                        throw 'Backup file is missing.'
+                    }
+                    Copy-Item -LiteralPath ([string]$a.backupPath) -Destination ([string]$a.destinationPath) -Force -ErrorAction Stop
+                    if (-not (Test-Path -LiteralPath ([string]$a.destinationPath) -PathType Leaf)) {
+                        throw 'Restored file is missing.'
+                    }
+                    $res.status = 'restored'; $res.ok = $true; $res.message = 'Original file restored from backup.'
+                    $report.restored = [int]$report.restored + 1
+                } elseif ($a.status -eq 'missing') {
+                    $res.status = 'missing'; $res.ok = $true; $res.message = 'File was already absent.'
+                    $report.missing = [int]$report.missing + 1
+                } else {
+                    $res.status = 'blocked'; $res.ok = $false; $res.message = [string]$a.reason
+                    $report.blocked = [int]$report.blocked + 1
+                }
+            } catch {
+                $res.status = 'failed'; $res.ok = $false; $res.message = $_.Exception.Message
+                $report.failed = [int]$report.failed + 1
+            }
+            $results.Add([pscustomobject]$res)
+        }
+        $report.results = @($results.ToArray())
+        if ($report.failed -eq 0 -and $report.blocked -eq 0) {
+            $m | Add-Member -NotePropertyName uninstalled -NotePropertyValue $true -Force
+            $m | Add-Member -NotePropertyName uninstalledAt -NotePropertyValue (Get-Date).ToString('o') -Force
+            $m | Add-Member -NotePropertyName uninstallResults -NotePropertyValue @($results.ToArray()) -Force
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            [System.IO.File]::WriteAllText($ManifestPath, ($m | ConvertTo-Json -Depth 8), $utf8)
+            $report.ok = $true
+            Write-ClayPotatoLog "Restored Clay Potato for $($m.gameName): removed=$($report.removed), restored=$($report.restored), missing=$($report.missing), manifest $ManifestPath"
+        } else {
+            $report.error = "Restore incomplete: blocked=$($report.blocked), failed=$($report.failed). Manifest was left active."
+            Write-ClayPotatoLog "Restore incomplete for $($m.gameName): blocked=$($report.blocked), failed=$($report.failed); manifest $ManifestPath"
+        }
+        return [pscustomobject]$report
+    } catch {
+        $report.ok = $false
+        $report.error = $_.Exception.Message
+        Write-ClayPotatoLog "Restore failed: $($_.Exception.Message)"
+        return [pscustomobject]$report
+    }
+}
+
+# ==============================================================================
+# Interactive menu (GPU Tweaks -> Clay Potato Lab)
+# ==============================================================================
+function Show-ClayPotatoBanner {
+    Show-GpuTweaksBanner
+    Write-Host "  ${pur}:: CLAY POTATO LAB (EXPERIMENTAL / EDUCATIONAL) ::$rst"
+    Write-Host ''
+}
+
+function Get-ClayPotatoShortText {
+    param([string]$Text, [int]$MaxLength = 62)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
+    $t = ([string]$Text -replace '\s+', ' ').Trim()
+    if ($t.Length -le $MaxLength) { return $t }
+    if ($MaxLength -le 3) { return $t.Substring(0, $MaxLength) }
+    return $t.Substring(0, $MaxLength - 3) + '...'
+}
+
+function Write-ClayPotatoLines {
+    param([object[]]$Lines)
+    foreach ($line in @($Lines)) { Write-Host "  $line" }
+}
+
+function Read-ClayPotatoManualPathInteractive {
+    Clear-Host
+    Show-ClayPotatoBanner
+    Write-Host "  ${cyn}:: MANUAL GAME TARGET ::$rst"
+    Write-Host "  ${gry}Enter a game .exe path or a game folder path. Drag and drop works in many consoles.$rst"
+    Write-Host "  ${gry}Type C to cancel.$rst"
+    Write-Host ''
+    $val = (Read-Host "  Path / C").Trim().Trim('"').Trim("'")
+    if (-not $val -or $val -match '^(?i)c$') { return '' }
+    return $val
+}
+
+function Select-ClayPotatoGameFromReport {
+    param($Report)
+    $games = @($Report.games | Where-Object { $_ })
+    if ($games.Count -eq 0) { return $null }
+    $shown = @($games | Select-Object -First 24)
+    $items = @()
+    for ($i = 0; $i -lt $shown.Count; $i++) {
+        $g = $shown[$i]
+        $clay = $g.features.clayPotato
+        $ng = $g.features.noGrass
+        $clayTag = if ($clay.available) { 'CLAY OK' } else { 'CLAY BLOCKED' }
+        $ngTag = if ($ng.available) { 'NOGRASS OK' } elseif ($ng.status -eq 'blocked') { 'NOGRASS BLOCKED' } else { 'NOGRASS N/A' }
+        $color = if ($clay.available) { $grn } else { $yel }
+        $arch = if ($g.architecture) { [string]$g.architecture } else { '?' }
+        $desc = Get-ClayPotatoShortText -Text "$arch | $clayTag | $ngTag | $($g.exeName)" -MaxLength 62
+        $items += @{ Key = [string]($i + 1); Label = [string]$g.name; Color = $color; Desc = $desc }
+    }
+    $items += @{ Key = 'B'; Label = 'Cancel'; Color = $gry; Desc = 'Return without changing the selected target' }
+    $warnCount = @($Report.warnings).Count
+    $firstWarning = if ($warnCount -gt 0) { [string]@($Report.warnings)[0] } else { '' }
+    $header = {
+        Show-ClayPotatoBanner
+        Write-Host "  ${cyn}:: SELECT GAME TARGET ::$rst   ${gry}Read-only static PE and config scan$rst"
+        Write-Host "  ${slv}Games:$rst ${wht}$($shown.Count)$rst   ${gry}No live memory is read or patched.$rst"
+        if ($warnCount -gt 0) {
+            Write-Host "  ${yel}Scan notes: $warnCount$rst ${gry}$(Get-ClayPotatoShortText -Text $firstWarning -MaxLength 82)$rst"
+        }
+        Write-Host ''
+    }
+    $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotatopick'
+    if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return $null }
+    $idx = 0
+    if ([int]::TryParse([string]$pick, [ref]$idx) -and $idx -ge 1 -and $idx -le $shown.Count) {
+        return $shown[$idx - 1]
+    }
+    return $null
+}
+
+function Show-ClayPotatoBiasMenu {
+    while ($true) {
+        $current = Format-ClayPotatoBiasValue -Value ([decimal]$script:ClayPotatoBias)
+        $items = @(
+            @{ Key = '0'; Label = '0.00 - passthrough'; Color = $grn; Desc = 'Proxy loads but vtable is not patched' },
+            @{ Key = '1'; Label = '+1.00 - light softening'; Color = $cyn; Desc = 'Same ceiling as official DXVK' },
+            @{ Key = '2'; Label = '+3.00 - medium clay'; Color = $cyn; Desc = 'Adds 3.0 to MipLODBias on mip samplers' },
+            @{ Key = '3'; Label = '+6.00 - heavy clay'; Color = $yel; Desc = 'Strong blur; results vary by game' },
+            @{ Key = '4'; Label = '+10.00 - extreme'; Color = $yel; Desc = 'Very heavy mip blur; experimental' },
+            @{ Key = '5'; Label = '+15.99 - maximum proxy clamp'; Color = $red; Desc = 'D3D11 native upper clamp in the local proxy' },
+            @{ Key = 'C'; Label = 'Custom value (0.00 to +15.99)'; Color = $cyn; Desc = 'Enter a decimal value manually' },
+            @{ Key = 'B'; Label = 'Back to Clay Potato Lab'; Color = $gry; Desc = "Current: +$current" }
+        )
+        $header = {
+            Show-ClayPotatoBanner
+            Write-Host "  ${cyn}:: FULL CLAY POTATO TEXTURE BIAS ::$rst   ${gry}Local D3D11 proxy (not DXVK)$rst"
+            Write-Host "  ${slv}Next install:$rst ${wht}+$current$rst   ${gry}Range 0.00 to +15.99; DLL clamps to -16.0 to +15.99.$rst"
+            Write-Host "  ${gry}Sampler MipLODBias only. Native resolution is kept; no resolution scaling or auto preset.$rst"
+            Write-Host ''
+        }
+        $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotatobias'
+        if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return }
+        switch ($pick) {
+            '0' { $script:ClayPotatoBias = [decimal]0 }
+            '1' { $script:ClayPotatoBias = [decimal]1 }
+            '2' { $script:ClayPotatoBias = [decimal]3 }
+            '3' { $script:ClayPotatoBias = [decimal]6 }
+            '4' { $script:ClayPotatoBias = [decimal]10 }
+            '5' { $script:ClayPotatoBias = [decimal]15.99 }
+            'C' {
+                $raw = Read-Host "  Enter texture bias from 0.00 to +15.99, or Enter to cancel"
+                if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                    try {
+                        $script:ClayPotatoBias = ConvertTo-ClayPotatoBiasValue -Value $raw
+                    } catch {
+                        Write-Host "  ${red}[ERROR]$rst $($_.Exception.Message)"
+                        Read-Host "  Press Enter to continue"
+                    }
+                }
+            }
+        }
+    }
+}
+
+function Get-ClayPotatoScopeLines {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('RIGKIT Clay Potato Lab - Scope, Safety & Risks')
+    $lines.Add('')
+    $lines.Add('Educational and experimental only. Not a cheat, no anti-cheat bypass, no live memory patch.')
+    $lines.Add('Game offset detection is read-only: static PE import RVA/file offsets and string offsets.')
+    $lines.Add('RIGKIT never attaches to a game process, never reads live game memory, and never decrypts .ini.Encrypt.')
+    $lines.Add('')
+    $lines.Add('Full Clay Potato: local x64 d3d11.dll proxy forwarded to System32\\d3d11.dll.')
+    $lines.Add('  Patches ID3D11Device vtable index 23 (CreateSamplerState) and adjusts MipLODBias.')
+    $lines.Add('  Needs a DX11 x64 executable importing D3D11CreateDevice or D3D11CreateDeviceAndSwapChain.')
+    $lines.Add('  User bias range 0.00 to +15.99 (wider than DXVK +1.0); DLL clamp -16.0 to +15.99.')
+    $lines.Add('  The local DLL is unsigned; some overlays, anti-cheat, or online policies may reject it.')
+    $lines.Add('  Texture sampling only; native resolution is preserved and no FPS gain is promised.')
+    $lines.Add('')
+    $lines.Add('No Grass / Vegetation: edits plaintext UE4 Engine.ini [SystemSettings] only.')
+    $lines.Add('  RIGKIT does not support encrypted Engine.ini.Encrypt profiles and never bypasses them.')
+    $lines.Add('  Results vary by game; some titles may ignore the cvars or regenerate configs.')
+    $lines.Add('')
+    $lines.Add('Every install is preview-first with typed OVERWRITE (if needed), typed CLAY, per-game manifest in Backups\\ClayPotato.')
+    $lines.Add('Restore is typed RESTORE and touches only files recorded in that manifest.')
+    $lines.Add('RIGKIT never writes to System32, SysWOW64, or the Windows folder.')
+    return @($lines.ToArray())
+}
+
+function Show-ClayPotatoRestoreMenu {
+    $manifests = @(Get-ClayPotatoManifestList)
+    if ($manifests.Count -eq 0) {
+        Write-Host "  ${gry}No active RIGKIT Clay Potato manifests found in Backups\\ClayPotato.$rst"
+        Read-Host "  Press Enter to continue"
+        return
+    }
+    $shown = @($manifests | Select-Object -First 24)
+    $items = @()
+    for ($i = 0; $i -lt $shown.Count; $i++) {
+        $m = $shown[$i]
+        $desc = Get-ClayPotatoShortText -Text "$($m.gameName) | bias +$($m.bias) | NoGrass=$($m.noGrass)" -MaxLength 62
+        $items += @{ Key = [string]($i + 1); Label = "Restore: $($m.gameName)"; Color = $yel; Desc = $desc }
+    }
+    $items += @{ Key = 'B'; Label = 'Cancel'; Color = $gry; Desc = 'Return without restoring' }
+    $header = {
+        Show-ClayPotatoBanner
+        Write-Host "  ${cyn}:: SELECT MANIFEST TO RESTORE ::$rst"
+        Write-Host "  ${gry}Only files recorded in the chosen RIGKIT manifest are removed or restored.$rst"
+        Write-Host ''
+    }
+    $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotatorestorepick'
+    if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return }
+    $idx = 0
+    if (-not ([int]::TryParse([string]$pick, [ref]$idx) -and $idx -ge 1 -and $idx -le $shown.Count)) { return }
+    $selected = $shown[$idx - 1]
+    $preview = Get-ClayPotatoRestorePreview -ManifestPath ([string]$selected.manifestPath)
+    Clear-Host
+    Show-ClayPotatoBanner
+    Write-ClayPotatoLines $preview.lines
+    if (-not $preview.ok) { Read-Host "  Press Enter to continue"; return }
+    Write-Host ''
+    $token = (Read-Host "  Type $($script:ClayPotatoRestoreToken) to restore, or Enter to cancel").Trim().ToUpperInvariant()
+    if ($token -ne ([string]$script:ClayPotatoRestoreToken).ToUpperInvariant()) {
+        Write-Host "  ${gry}Restore cancelled.$rst"
+        Read-Host "  Press Enter to continue"
+        return
+    }
+    $res = Invoke-ClayPotatoRestore -ManifestPath ([string]$selected.manifestPath) -Approved -ConfirmToken $token
+    Clear-Host
+    Show-ClayPotatoBanner
+    if ($res.ok) {
+        Write-Host "  ${grn}[RESTORED]$rst removed=$($res.removed) restored=$($res.restored) missing=$($res.missing)"
+        Write-Host "  ${gry}Manifest marked uninstalled: $($res.manifestPath)$rst"
+    } else {
+        Write-Host "  ${red}[RESTORE INCOMPLETE]$rst $($res.error)"
+        foreach ($r in @($res.results)) { Write-Host "    $($r.status): $($r.name) - $($r.message)" }
+    }
+    Read-Host "  Press Enter to continue"
+}
+
+function Show-ClayPotatoMenu {
+    while ($true) {
+        $script:ClayPotatoRestoreToken = 'RESTORE'
+        try { $script:ClayPotatoRestoreToken = [string](Get-ClayPotatoConfig).safety.restoreToken } catch { }
+        $activeManifests = @(Get-ClayPotatoManifestList)
+        $activeCount = $activeManifests.Count
+        $targetText = if ($script:ClayPotatoSelectedGame) { "$($script:ClayPotatoSelectedGame.name) [$($script:ClayPotatoSelectedGame.exeName)]" } else { 'none selected' }
+        $biasText = Format-ClayPotatoBiasValue -Value ([decimal]$script:ClayPotatoBias)
+        $noGrassText = if ($script:ClayPotatoIncludeNoGrass) { 'ON' } else { 'OFF' }
+        $header = {
+            Show-ClayPotatoBanner
+            Write-Host "  ${cyn}:: CLAY POTATO LAB ::$rst   ${gry}Experimental texture-only clay + no grass/vegetation$rst"
+            Write-Host "  ${slv}Target:$rst ${wht}$targetText$rst   ${slv}Active manifests:$rst ${yel}$activeCount$rst"
+            Write-Host "  ${slv}Bias:$rst ${wht}+$biasText$rst   ${slv}No Grass:$rst ${wht}$noGrassText$rst   ${gry}Local D3D11 proxy (not DXVK)$rst"
+            Write-Host "  ${gry}Read-only PE/config offset scan first. Preview, typed CLAY, per-game manifest, typed RESTORE.$rst"
+            Write-Host ''
+        }
+        $items = @(
+            @{ Key = '1'; Label = 'Scan Games (Automatic)'; Color = $cyn; Desc = 'Read-only running + Steam scan with PE import offsets' },
+            @{ Key = '2'; Label = 'Manual Target (.exe or folder)'; Color = $cyn; Desc = 'Type or drag a game exe/folder; full offset report' },
+            @{ Key = '3'; Label = "Texture Bias (+$biasText)"; Color = $cyn; Desc = '0.00 to +15.99 local D3D11 proxy sampler bias' },
+            @{ Key = '4'; Label = "No Grass / Vegetation ($noGrassText)"; Color = $cyn; Desc = 'Toggle plaintext Engine.ini [SystemSettings] block' },
+            @{ Key = '5'; Label = 'Preview Install (Selected Game)'; Color = $grn; Desc = 'Read-only: files, config edit, conflicts, blockers' },
+            @{ Key = '6'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, typed OVERWRITE if needed, typed CLAY' },
+            @{ Key = '7'; Label = 'Installed Manifests & Restore...'; Color = $yel; Desc = 'Preview and type RESTORE; manifest-only undo' },
+            @{ Key = '8'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'Educational scope, no anti-cheat bypass, limits' },
+            @{ Key = '9'; Label = 'View Clay Potato Log'; Color = $gry; Desc = 'Last 30 lines from Logs\\claypotato.log' },
+            @{ Key = 'B'; Label = 'Back to GPU Tweaks'; Color = $gry; Desc = 'Return to the GPU Tweaks hub' }
+        )
+        $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotato'
+
+        if ($opt -eq 'BACK' -or $opt -eq 'B') { return }
+
+        if ($opt -eq '1') {
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-Host "  ${gry}Scanning running processes and Steam libraries read-only...$rst"
+            try {
+                $report = Get-ClayPotatoGameScan
+            } catch {
+                Clear-Host
+                Show-ClayPotatoBanner
+                Write-Host "  ${red}[ERROR]$rst Scan failed: $($_.Exception.Message)"
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            if (@($report.games).Count -eq 0) {
+                Clear-Host
+                Show-ClayPotatoBanner
+                Write-ClayPotatoLines (Format-ClayPotatoGameScanReport -Report $report)
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            $pick = Select-ClayPotatoGameFromReport -Report $report
+            if ($pick) {
+                $script:ClayPotatoSelectedGame = $pick
+                Write-ClayPotatoLog "Selected game target $($pick.exePath) from scan ($(@($pick.sources) -join ', '))"
+            }
+            continue
+        }
+
+        if ($opt -eq '2') {
+            $manualPath = Read-ClayPotatoManualPathInteractive
+            if (-not $manualPath) { continue }
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-Host "  ${gry}Inspecting manual target read-only...$rst"
+            try {
+                $report = Get-ClayPotatoManualScan -Path $manualPath
+            } catch {
+                Clear-Host
+                Show-ClayPotatoBanner
+                Write-Host "  ${red}[ERROR]$rst $($_.Exception.Message)"
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-ClayPotatoLines (Format-ClayPotatoGameScanReport -Report $report)
+            if (@($report.games).Count -gt 0) {
+                $script:ClayPotatoSelectedGame = @($report.games)[0]
+                Write-Host ''
+                Write-Host "  ${grn}:: TARGET SELECTED ::$rst $($script:ClayPotatoSelectedGame.name)"
+                Write-ClayPotatoLog "Selected manual game target $($script:ClayPotatoSelectedGame.exePath)"
+            }
+            Read-Host "  Press Enter to continue"
+            continue
+        }
+
+        if ($opt -eq '3') { Show-ClayPotatoBiasMenu; continue }
+
+        if ($opt -eq '4') {
+            $script:ClayPotatoIncludeNoGrass = -not [bool]$script:ClayPotatoIncludeNoGrass
+            continue
+        }
+
+        if ($opt -eq '5' -or $opt -eq '6') {
+            if (-not $script:ClayPotatoSelectedGame) {
+                Clear-Host
+                Show-ClayPotatoBanner
+                Write-Host "  ${yel}[NO TARGET]$rst Select a game with [1] Scan Games or [2] Manual Target first."
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            try {
+                $plan = New-ClayPotatoInstallPlan -Game $script:ClayPotatoSelectedGame -Bias ([decimal]$script:ClayPotatoBias) -IncludeNoGrass:([bool]$script:ClayPotatoIncludeNoGrass)
+            } catch {
+                Clear-Host
+                Show-ClayPotatoBanner
+                Write-Host "  ${red}[ERROR]$rst Could not build preview: $($_.Exception.Message)"
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-ClayPotatoLines (Format-ClayPotatoInstallPlan -Plan $plan)
+            if ($opt -eq '5') { Read-Host "  Press Enter to continue"; continue }
+            if (-not $plan.canInstall) {
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            Write-Host ''
+            $allowOverwrite = $false
+            if ($plan.requiresOverwrite) {
+                $ow = (Read-Host "  Existing wrapper file(s) will be replaced. Type OVERWRITE to approve, or Enter to cancel").Trim().ToUpperInvariant()
+                if ($ow -ne 'OVERWRITE') {
+                    Write-Host "  ${gry}Install cancelled.$rst"
+                    Read-Host "  Press Enter to continue"
+                    continue
+                }
+                $allowOverwrite = $true
+            }
+            $token = (Read-Host "  Type CLAY to install, or Enter to cancel").Trim().ToUpperInvariant()
+            if ($token -ne 'CLAY') {
+                Write-Host "  ${gry}Install cancelled.$rst"
+                Read-Host "  Press Enter to continue"
+                continue
+            }
+            $res = Invoke-ClayPotatoInstall -Plan $plan -Approved -ConfirmToken $token -AllowOverwrite:$allowOverwrite
+            Clear-Host
+            Show-ClayPotatoBanner
+            if ($res.ok) {
+                Write-Host "  ${grn}[INSTALLED]$rst bias=+$($res.bias) noGrass=$($res.includeNoGrass) files=$($res.filesWritten) backups=$($res.backedUp)"
+                Write-Host "  ${gry}Manifest: $($res.manifestPath)$rst"
+                Write-Host ''
+                $lines = @('Next steps:', '  Close the game if it was open, then restart it normally.', '  If the game uses anti-cheat or rejects the local DLL, restore this manifest.', '  Use [7] Installed Manifests & Restore to undo every recorded change.')
+                Write-ClayPotatoLines $lines
+            } else {
+                Write-Host "  ${red}[INSTALL REFUSED / FAILED]$rst $($res.error)"
+            }
+            Read-Host "  Press Enter to continue"
+            continue
+        }
+
+        if ($opt -eq '7') { Show-ClayPotatoRestoreMenu; continue }
+
+        if ($opt -eq '8') {
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-ClayPotatoLines (Get-ClayPotatoScopeLines)
+            Read-Host "  Press Enter to continue"
+            continue
+        }
+
+        if ($opt -eq '9') {
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-Host "  ${cyn}:: CLAY POTATO LOG (last 30) ::$rst"
+            if (Test-Path -LiteralPath $script:ClayPotatoLogPath -PathType Leaf) {
+                foreach ($line in @(Get-Content -LiteralPath $script:ClayPotatoLogPath -Tail 30 -ErrorAction SilentlyContinue)) { Write-Host "  $line" }
+            } else {
+                Write-Host "  ${gry}No Clay Potato log entries yet.$rst"
+            }
+            Read-Host "  Press Enter to continue"
+            continue
+        }
+    }
+}
+
+

@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "experimental": true,
+  "educationalOnly": true,
+  "proxy": {
+    "name": "RIGKIT Clay Potato Lab D3D11 Proxy",
+    "version": "1.0.0",
+    "notDxvk": true,
+    "architecture": "x64",
+    "exports": [
+      "D3D11CreateDevice",
+      "D3D11CreateDeviceAndSwapChain"
+    ],
+    "binaryPath": "Modules/ClayPotato/Native/x64/d3d11.dll",
+    "sourcePath": "Modules/ClayPotato/Native/d3d11_proxy.cpp",
+    "probeSourcePath": "Modules/ClayPotato/Native/probe.cpp",
+    "sha256": "f81a42a6ae27d1144dc29a468e65fe2ecbb2a4952c0d175f11bf272061b09e9a",
+    "fileName": "d3d11.dll",
+    "iniFileName": "claypotato.ini",
+    "iniSection": "ClayPotato",
+    "biasMin": 0.0,
+    "biasMax": 15.99,
+    "nativeClampMin": -16.0,
+    "nativeClampMax": 15.99,
+    "vtableIndex": 23,
+    "mode": "Add",
+    "requireMips": true,
+    "skipComparison": true,
+    "log": false
+  },
+  "noGrass": {
+    "configFileNames": [
+      "Engine.ini"
+    ],
+    "encryptedFileNames": [
+      "Engine.ini.Encrypt"
+    ],
+    "markerStart": "; >>> RIGKIT CLAYPOTATO NO GRASS START",
+    "markerEnd": "; <<< RIGKIT CLAYPOTATO NO GRASS END",
+    "section": "SystemSettings",
+    "overrides": [
+      {
+        "name": "grass.DiscardDataOnLoad",
+        "value": "1"
+      },
+      {
+        "name": "foliage.DiscardDataOnLoad",
+        "value": "1"
+      },
+      {
+        "name": "grass.DensityScale",
+        "value": "0"
+      },
+      {
+        "name": "foliage.DensityScale",
+        "value": "0"
+      },
+      {
+        "name": "foliage.LODDistanceScale",
+        "value": "0"
+      }
+    ]
+  },
+  "safety": {
+    "confirmationToken": "CLAY",
+    "restoreToken": "RESTORE",
+    "overwriteToken": "OVERWRITE",
+    "maxConfigScanDirectories": 350,
+    "maxSignatureMatchesPerPattern": 8
+  }
+}

@@ -33,7 +33,7 @@ No installer, no dependencies, no telemetry.
 
 Created by **Master J.**, RIGKIT turns a stock Windows install into a clean, diagnosed, and properly backed-up machine from one polished console. Launch it from a single `.bat` file and pick from seven modules: **System & Diagnostics**, **GPU Tweaks & Low-Spec**, **Cleaner & Organizer**, **Backup & Safety Vault**, **Network & Ping Center**, **System Health & Tools**, and **Debloat & Apps**. Each one opens a live dashboard header with real numbers from your PC, then an arrow-key menu with hotkeys, `/` search, and plain-language descriptions.
 
-The **Unreleased** branch adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** inside module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and release links still point to the published **v4.0.0** release. Nothing in the Unreleased notes is a new tagged release yet.
+The **Unreleased** branch adds module 7 (**Debloat & Apps**), config-driven **GPU / Performance Tweaks** inside module 2, the experimental **Clay Potato Lab** (read-only game offset detection, a local D3D11 texture-bias proxy, and config-only no-grass/vegetation) also under module 2, and expanded **Network & Ping Center** workbenches inside module 5. The version badges and release links still point to the published **v4.0.0** release. Nothing in the Unreleased notes is a new tagged release yet.
 
 The flagship inside module 2 is **Low-Spec Mode**, rebuilt in v4.0.0 to work on any GPU vendor. It reads your real CPU, RAM, disk, GPU class, and VRAM, turns those facts into a **0-100 hardware score**, and recommends one of four tiers from plain config files. Every tier is previewed before it runs, every registry and power-plan change is snapshotted first, and `[U] Undo Last Apply` restores the previous state. Temp and shader cache cleanup is the only action that cannot be undone, and the preview says so before you confirm.
 
@@ -43,7 +43,7 @@ RIGKIT is not an installer, not a driver mod, and not a wrapper around someone e
 
 ### Requirements
 
-Windows 10 or Windows 11 with the built-in **Windows PowerShell 5.1**. No installer, no dependencies, no vendor SDKs, and no bundled binaries. Menu mode asks for Administrator rights once because registry backups, restore points, power plans, and HAGS need them. CLI information flags never elevate and never resize the terminal.
+Windows 10 or Windows 11 with the built-in **Windows PowerShell 5.1**. No installer, no external dependencies, and no vendor SDKs. One small pinned experimental proxy DLL is included with full source and a runtime probe under `Modules\ClayPotato\Native` for Clay Potato Lab. Menu mode asks for Administrator rights once because registry backups, restore points, power plans, and HAGS need them. CLI information flags never elevate and never resize the terminal.
 
 ### Run it
 
@@ -83,7 +83,7 @@ Module `[1]` opens with a live snapshot header: CPU load, RAM usage, uptime, act
 
 <a href="assets/readme/low-spec.png"><img src="assets/readme/low-spec.png" alt="RIGKIT Low-Spec Mode console on a Windows PC with a Ryzen 5 5600G, 31.4 GB RAM, NVMe disk, and integrated Radeon graphics. The hardware score is 65 out of 100 with RAM +58, CPU +22, Disk +4, and GPU +4. The recommended tier is Tier 4 - Full." width="860" /></a>
 
-Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[P]` opens **GPU / Performance Tweaks**, a config-driven list loaded from `Config\LowSpec\gpu-tweaks.json` and filtered by detected GPU vendor and Low-Spec tier. It supports dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
+Module `[2]` is the GPU page. `[L]` opens **Low-Spec Mode** for every GPU vendor, with hardware scoring, four tiers, preview diff, warnings, undo snapshots, and an in-app beginner guide. `[P]` opens **GPU / Performance Tweaks**, a config-driven list loaded from `Config\LowSpec\gpu-tweaks.json` and filtered by detected GPU vendor and Low-Spec tier. It supports dry-run preview, selective apply, snapshot before apply, and the shared Undo Last Apply. `[A]` opens the separate **AMD UMD Profiles** page, which stays gated to AMD machines with a `\UMD` slot. `[C]` opens the experimental **Clay Potato Lab**, described below. The main Low-Spec screen above shows the live score, the recommended tier, and the action menu before you touch anything.
 
 ### Cleaner & Organizer
 
@@ -120,6 +120,18 @@ The flow is preview first. Pick a profile and RIGKIT lists installed and provisi
 Low-Spec Mode is a bundle of plain **Windows-level switches**: power plan, Game DVR, Game Mode, optional HAGS, transparency and animations, background apps, and temp plus shader cache cleanup. It never touches AMD `LodAdj`, NVIDIA driver settings, or Intel graphics keys.
 
 Next to it, `[P] GPU / Performance Tweaks` is a separate config-driven page. It reads `Config\LowSpec\gpu-tweaks.json`, filters entries by detected GPU vendor and Low-Spec tier, and converts them into the same LowSpec engine actions. It has its own dry-run preview and selective apply, snapshots to `Backups\` before writing, and shares `Undo Last Apply`. After a tier recommendation, matching tweaks are listed as suggestions only and are never auto-applied. The seeded entries cover Game Mode, Game DVR off, HAGS, Shader Cache Size (4 GB), Ultimate Performance, Fullscreen Optimization FIX, and NVIDIA and AMD gaming presets. The vendor presets only set Windows MMCSS scheduling values, not NVIDIA or AMD driver keys. The config contains no Appx or app-removal entries.
+
+### Clay Potato Lab (Experimental)
+
+`[C]` inside GPU Tweaks opens **Clay Potato Lab**, an educational and experimental page that separates two per-game features from Low-Spec Mode. It is not a cheat, does not attach to game processes, does not read or patch live game memory, and does not decrypt or bypass encrypted configs.
+
+The **mini CLI offset scanner** is read-only. It inspects a plaintext `Engine.ini` location and scans the executable's static PE import table for `d3d11.dll` imports, recording the IAT RVA, IAT file offset, and hint/name RVA. A bounded string scan in `Config\ClayPotato\signatures.json` reports file offsets, RVAs, sections, and ASCII or UTF-16LE encoding for D3D11/DXGI markers, UE4 markers, and UE4 grass/foliage cvars. `-GameScan [path]` runs the same scan from the CLI, and `-GameScan [path] -Json` prints the report as JSON.
+
+**Full Clay Potato** is a local x64 `d3d11.dll` sampler-bias proxy, not official DXVK. It forwards `D3D11CreateDevice` and `D3D11CreateDeviceAndSwapChain` to the real `System32\d3d11.dll`, then patches the created device's `ID3D11Device` vtable at index 23 (`CreateSamplerState`) and adjusts `MipLODBias` from a sibling `claypotato.ini`. The user-selectable bias is `0.00` to `+15.99` (wider than DXVK's `+1.0` clamp), and the DLL clamps to the native D3D11 range `-16.0` to `+15.99`. Mip-less samplers and comparison samplers are skipped by default. Native resolution is preserved; there is no resolution scaling and no automatic clay preset. The page blocks non-x64 targets, targets without static `D3D11CreateDevice` or `D3D11CreateDeviceAndSwapChain` imports, and unsupported `d3d11.dll` imports.
+
+**No Grass / Vegetation** is config-file only. It appends a marked `[SystemSettings]` block with `grass.DiscardDataOnLoad=1`, `foliage.DiscardDataOnLoad=1`, `grass.DensityScale=0`, `foliage.DensityScale=0`, and `foliage.LODDistanceScale=0` to a plaintext UE4 `Engine.ini`. If an encrypted `.ini.Encrypt` profile is detected, the feature is marked `[BLOCKED]`; RIGKIT never decrypts, edits, or bypasses encrypted game configs. Results vary by game, and some titles may ignore cvars or regenerate configs on launch.
+
+Every install starts with a preview. Existing `d3d11.dll` or `claypotato.ini` files need typed `OVERWRITE`, and install itself requires typed `CLAY`. RIGKIT backs up replaced files and the original `Engine.ini`, writes a per-game manifest to `Backups\ClayPotato\`, and logs to `Logs\claypotato.log`. Restore requires typed `RESTORE`, touches only files recorded in that manifest, and refuses to overwrite files that changed after install. RIGKIT never writes to `System32`, `SysWOW64`, or the Windows folder. The local proxy DLL is unsigned, so overlays and anti-cheat or online game policies may reject it; use it only on games you own and accept the risk. The proxy source, probe, and pinned x64 build live in `Modules\ClayPotato\Native` with SHA256 metadata in `Config\ClayPotato\claypotato.json`.
 
 ### Preview first, warnings included
 
@@ -368,6 +380,8 @@ Theme (`Default` or `Amber`), finish sound, clipboard copy, battery report, and 
 | `Config/LowSpec/gpu-tweaks.json` | Config-driven GPU / Performance Tweaks entries with vendor, tier, registry or `actionRef` data |
 | `Config/oui-vendors.json` | Offline curated OUI prefix table for MAC vendor lookup (subset of IEEE registry, no API call) |
 | `Config/Debloat/debloat.json` | Exact Appx allowlist, Safe and Extended profiles, and protected system patterns |
+| `Config/ClayPotato/claypotato.json` | Experimental Clay Potato proxy metadata, SHA256 pin, bias limits, and no-grass overrides |
+| `Config/ClayPotato/signatures.json` | Bounded read-only signature catalog for PE/D3D/UE4 offsets and feature availability |
 
 ### CLI and automation
 
@@ -377,6 +391,8 @@ CLI flags never request elevation and never change the terminal size. Flags can 
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Help
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect        # hardware report + capability map
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Detect -Json  # machine-readable JSON
+powershell -ExecutionPolicy Bypass -File RigKit.ps1 -GameScan "C:\Games\MyGame"        # read-only Clay Potato scan
+powershell -ExecutionPolicy Bypass -File RigKit.ps1 -GameScan "C:\Games\MyGame" -Json  # machine-readable JSON
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Health        # full health check
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -NetTest       # network PASS/FAIL card
 powershell -ExecutionPolicy Bypass -File RigKit.ps1 -Export        # save redacted report to Logs\
@@ -387,7 +403,8 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -History       # last 20 act
 |---|---|
 | `-Help` | Show command-line help and attribution |
 | `-Detect` | Hardware detection report and capability map for any vendor |
-| `-Json` | With `-Detect`: machine-readable JSON for GUIs, dashboards, or scripts |
+| `-GameScan [path]` | Read-only Clay Potato game scan for an optional `.exe` or folder; reports static PE import offsets and feature availability |
+| `-Json` | With `-Detect` or `-GameScan`: machine-readable JSON for GUIs, dashboards, or scripts |
 | `-Health` | Full health check across modules |
 | `-NetTest` | Network PASS/FAIL card with adapter, gateway, ping, DNS, and TCP checks |
 | `-Export` | Save the redacted report to `Logs\` (combine with `-Health` or `-NetTest`) |
@@ -399,14 +416,18 @@ powershell -ExecutionPolicy Bypass -File RigKit.ps1 -History       # last 20 act
 - Registry changes are snapshotted before writing. Low-Spec Mode and GPU / Performance Tweaks write `Backups\LowSpec_<timestamp>.json`; privacy toggles and display backups write `.reg` or JSON files to `Backups\`. Debloat writes `Backups\Debloat_<timestamp>.json` and logs each result to `Logs\debloat.log`.
 - `Logs/` and `Backups/` are git-ignored and never committed. Keep them private because they can contain machine-specific data.
 - No telemetry and no cloud uploads. Network tools only contact the hosts you run them against; the read-only DNS leak/resolver check sends DNS queries to the public resolver echo endpoints `whoami.akamai.net` and `o-o.myaddr.l.google.com` only when you run it, and MAC vendor lookup uses the offline `Config\oui-vendors.json` table. `-Export` reports are redacted locally for MAC addresses, IPv4 and IPv6 addresses, username, computer name, and user paths.
-- Low-Spec Mode and GPU / Performance Tweaks never write GPU driver registry keys. Brand names are used only to describe hardware compatibility. No vendor SDKs, DLLs, or binaries are bundled.
+- Low-Spec Mode and GPU / Performance Tweaks never write GPU driver registry keys. Brand names are used only to describe hardware compatibility. No vendor SDKs are used. Clay Potato Lab ships one pinned, source-included experimental D3D11 proxy DLL for its own per-game feature and never copies it to `System32`, `SysWOW64`, or the Windows folder.
+- Clay Potato Lab detection is read-only: static PE imports, config section offsets, and bounded string signatures only. It never attaches to a game process, never reads or patches live game memory, and never decrypts or bypasses `.ini.Encrypt` configs. Installs need typed `CLAY` (plus typed `OVERWRITE` for existing files), restore needs typed `RESTORE`, and every write is recorded in `Backups\ClayPotato\` with tamper checks. The local proxy DLL is unsigned, experimental, and used at your own risk on games you own; no anti-cheat bypass is provided or supported.
 - Debloat & Apps is a native RIGKIT module, not a remote WinUtil wrapper. Only exact package IDs in the allowlist can be removed, protected patterns always win, and the apply engine refuses to run without its explicit `-Approved` gate.
 - Temp and shader cache cleanup is the only Low-Spec action that is not reversible. The preview shows folder sizes before anything is deleted. Removed Store apps can be reinstalled from Microsoft Store if needed.
 
 ## FAQ
 
 **Does RIGKIT need Administrator rights?**
-Menu mode self-elevates because registry backups, restore points, power plan changes, HAGS (`HKLM`), and repair tools need it. CLI information flags such as `-Help`, `-Detect`, `-Detect -Json`, `-Health`, `-NetTest`, and `-History` do not elevate.
+Menu mode self-elevates because registry backups, restore points, power plan changes, HAGS (`HKLM`), and repair tools need it. CLI information flags such as `-Help`, `-Detect`, `-Detect -Json`, `-GameScan`, `-GameScan -Json`, `-Health`, `-NetTest`, and `-History` do not elevate.
+
+**Is Clay Potato Lab a cheat or anti-cheat bypass?**
+No. It is an educational graphics/config experiment. The offset scanner is read-only static PE and config analysis, there is no live memory patching, no process attach, and no encrypted-config decryption. The optional local D3D11 proxy only adjusts texture sampler mip bias, and the no-grass feature only edits plaintext UE4 config files. Both may violate a game's or anti-cheat's policy, so they stay opt-in with previews, typed confirmations, per-game manifests, and restore; use them only on games you own and accept the risk.
 
 **Does it work on NVIDIA and Intel PCs?**
 Yes. Diagnostics, cleaner, vault, network tools, health modules, Low-Spec Mode, and GPU / Performance Tweaks are vendor-neutral. The AMD and NVIDIA preset entries in `gpu-tweaks.json` only set Windows scheduling values, not driver keys. Only the AMD UMD profile page is AMD-only, and it explains itself on other vendors instead of writing anything.
@@ -460,6 +481,10 @@ RIGKIT/
 |-- Modules/
 |   |-- Debloat/
 |   |   `-- Debloat.ps1        native Appx allowlist remover, preview, manifest, log
+|   |-- ClayPotato/
+|   |   |-- ClayPotato.ps1     read-only game scan, proxy install, no-grass, restore
+|   |   |-- ClayPotatoScanner.cs static PE/import + bounded signature scanner
+|   |   `-- Native/            d3d11 proxy source, probe, pinned x64 build, notes
 |   |-- LowSpec/
 |   |   |-- LowSpec.ps1        scoring, tiers, preview, apply, undo, guide
 |   |   |-- GpuTweaks.ps1      config-driven GPU / Performance Tweaks
@@ -482,6 +507,9 @@ RIGKIT/
 |   |-- oui-vendors.json
 |   |-- Debloat/
 |   |   `-- debloat.json
+|   |-- ClayPotato/
+|   |   |-- claypotato.json    proxy SHA256 pin, bias limits, no-grass overrides
+|   |   `-- signatures.json    bounded read-only offset/signature catalog
 |   `-- LowSpec/
 |       |-- scoring.json
 |       |-- gpu-tweaks.json

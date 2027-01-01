@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "readOnly": true,
+  "notes": "Bounded static signature catalog. Offsets are file offsets and RVAs from read-only PE scanning, not live game memory patches.",
+  "signatures": [
+    {
+      "id": "api.d3d11.create_device",
+      "label": "D3D11CreateDevice symbol",
+      "category": "api",
+      "pattern": "D3D11CreateDevice",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "Direct3D 11 device creation entry point used by the local proxy."
+    },
+    {
+      "id": "api.d3d11.create_device_swap_chain",
+      "label": "D3D11CreateDeviceAndSwapChain symbol",
+      "category": "api",
+      "pattern": "D3D11CreateDeviceAndSwapChain",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "Alternate Direct3D 11 device and swap chain entry point supported by the local proxy."
+    },
+    {
+      "id": "api.dxgi.create_factory",
+      "label": "CreateDXGIFactory symbol",
+      "category": "api",
+      "pattern": "CreateDXGIFactory",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "DXGI factory creation symbol commonly imported beside Direct3D 11."
+    },
+    {
+      "id": "ue4.marker.engine_loop",
+      "label": "FEngineLoop::Tick marker",
+      "category": "ue4-marker",
+      "pattern": "FEngineLoop::Tick",
+      "features": [
+        "ue4"
+      ],
+      "description": "Unreal Engine 4 engine-loop symbol string seen in many shipping builds."
+    },
+    {
+      "id": "ue4.marker.win64_shipping",
+      "label": "Win64-Shipping marker",
+      "category": "ue4-marker",
+      "pattern": "Win64-Shipping",
+      "features": [
+        "ue4"
+      ],
+      "description": "Common Unreal Engine 4 Win64 shipping executable naming marker."
+    },
+    {
+      "id": "ue4.cvar.grass_discard",
+      "label": "grass.DiscardDataOnLoad cvar",
+      "category": "ue4-cvar",
+      "pattern": "grass.DiscardDataOnLoad",
+      "features": [
+        "no-grass"
+      ],
+      "description": "Unreal Engine cvar string that drops grass data during level load."
+    },
+    {
+      "id": "ue4.cvar.foliage_discard",
+      "label": "foliage.DiscardDataOnLoad cvar",
+      "category": "ue4-cvar",
+      "pattern": "foliage.DiscardDataOnLoad",
+      "features": [
+        "no-grass"
+      ],
+      "description": "Unreal Engine cvar string that drops foliage data during level load."
+    },
+    {
+      "id": "ue4.cvar.grass_density",
+      "label": "grass.DensityScale cvar",
+      "category": "ue4-cvar",
+      "pattern": "grass.DensityScale",
+      "features": [
+        "no-grass"
+      ],
+      "description": "Unreal Engine grass density multiplier cvar."
+    },
+    {
+      "id": "ue4.cvar.foliage_density",
+      "label": "foliage.DensityScale cvar",
+      "category": "ue4-cvar",
+      "pattern": "foliage.DensityScale",
+      "features": [
+        "no-grass"
+      ],
+      "description": "Unreal Engine foliage density multiplier cvar."
+    },
+    {
+      "id": "ue4.cvar.foliage_lod_distance",
+      "label": "foliage.LODDistanceScale cvar",
+      "category": "ue4-cvar",
+      "pattern": "foliage.LODDistanceScale",
+      "features": [
+        "no-grass"
+      ],
+      "description": "Unreal Engine foliage LOD distance scale cvar."
+    },
+    {
+      "id": "ue4.cvar.mip_lod_bias",
+      "label": "r.MipMapLODBias cvar",
+      "category": "ue4-cvar",
+      "pattern": "r.MipMapLODBias",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "Unreal Engine texture mip bias cvar. It is informational only and can be ignored when materials use shared samplers."
+    },
+    {
+      "id": "ue4.config.system_settings",
+      "label": "SystemSettings section marker",
+      "category": "ue4-config",
+      "pattern": "SystemSettings",
+      "features": [
+        "no-grass"
+      ],
+      "description": "Unreal Engine Engine.ini section used for startup console variable overrides."
+    }
+  ]
+}
