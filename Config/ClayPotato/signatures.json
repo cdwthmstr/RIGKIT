@@ -4,6 +4,36 @@
   "notes": "Bounded static signature catalog. Offsets are file offsets and RVAs from read-only PE scanning, not live game memory patches.",
   "signatures": [
     {
+      "id": "api.d3d9.create_device",
+      "label": "Direct3DCreate9 symbol",
+      "category": "api",
+      "pattern": "Direct3DCreate9",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "Direct3D 9 device creation entry point forwarded by the local D3D9 proxy. The pattern also matches the Ex and On12 variants."
+    },
+    {
+      "id": "api.d3d9.d3dperf_end_event",
+      "label": "D3DPERF_EndEvent symbol",
+      "category": "api",
+      "pattern": "D3DPERF_EndEvent",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "Direct3D 9 performance marker exported by d3d9.dll and forwarded by the local D3D9 proxy."
+    },
+    {
+      "id": "api.d3d9.d3dperf_begin_event",
+      "label": "D3DPERF_BeginEvent symbol",
+      "category": "api",
+      "pattern": "D3DPERF_BeginEvent",
+      "features": [
+        "clay-potato"
+      ],
+      "description": "Direct3D 9 performance marker exported by d3d9.dll and forwarded by the local D3D9 proxy."
+    },
+    {
       "id": "api.d3d11.create_device",
       "label": "D3D11CreateDevice symbol",
       "category": "api",

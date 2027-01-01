@@ -1,12 +1,13 @@
 # Modules/ClayPotato/ClayPotato.ps1 - experimental Clay Potato Lab
 #
 # Two separate experimental/educational features:
-#   1. Full Clay Potato: local x64 d3d11.dll sampler-bias proxy that forwards to
-#      System32\d3d11.dll and adjusts MipLODBias in CreateSamplerState. User
-#      bias range is 0.00 to +15.99, wider than official DXVK's +1.0 clamp.
+#   1. Full Clay Potato: local x64 d3d9.dll and/or d3d11.dll sampler-bias proxy
+#      that forwards to System32 and adjusts mip LOD bias in the selected API.
+#      User bias range is 0.00 to +15.99, wider than official DXVK's +1.0 clamp.
 #   2. No Grass / Vegetation: edits a plaintext UE4 Engine.ini with
 #      [SystemSettings] grass/foliage cvars. Encrypted .ini.Encrypt profiles are
-#      detected and blocked; RIGKIT never decrypts or bypasses them.
+#      detected and blocked; if no-grass is blocked or unavailable, preview and
+#      install fall back to clay-only with a warning and no config edits.
 #
 # The mini CLI scan is read-only. It detects static PE import offsets and cvar
 # string offsets, checks plaintext vs encrypted configs, and reports feature
@@ -16,7 +17,7 @@
 #
 # Config:   Config\ClayPotato\claypotato.json
 #           Config\ClayPotato\signatures.json
-# Native:   Modules\ClayPotato\Native\x64\d3d11.dll (source and probe included)
+# Native:   Modules\ClayPotato\Native\x64\d3d11.dll and d3d9.dll (sources and probes included)
 # Log:      Logs\claypotato.log
 # Manifest: Backups\ClayPotato\<game>_<timestamp>.json
 
@@ -112,7 +113,7 @@ function Get-ClayPotatoConfig {
     } catch {
         throw "Clay Potato config could not be parsed: $($_.Exception.Message)"
     }
-    if (-not $raw.proxy -or -not $raw.noGrass) { throw 'Clay Potato config is missing proxy or noGrass sections.' }
+    if (-not $raw.proxy -or -not $raw.proxy9 -or -not $raw.noGrass) { throw 'Clay Potato config is missing proxy, proxy9, or noGrass sections.' }
     return $raw
 }
 
@@ -130,36 +131,55 @@ function Get-ClayPotatoSignatureCatalog {
 }
 
 function Get-ClayPotatoProxyInfo {
-    param($Config = $null)
+    param(
+        $Config = $null,
+        [string]$Api = 'D3D11'
+    )
     if (-not $Config) { $Config = Get-ClayPotatoConfig }
-    $rel = ([string]$Config.proxy.binaryPath) -replace '/', '\'
+    $proxyKey = if ($Api -match '^(?i)(d3d9|dx9|proxy9)$') { 'proxy9' } else { 'proxy' }
+    $p = $Config.$proxyKey
+    if (-not $p) { throw "Clay Potato config is missing $proxyKey section." }
+    $rel = ([string]$p.binaryPath) -replace '/', '\'
     $full = Join-Path $script:ClayPotatoRoot $rel
-    $expected = ([string]$Config.proxy.sha256).Trim().ToLowerInvariant()
+    $expected = ([string]$p.sha256).Trim().ToLowerInvariant()
     $exists = Test-Path -LiteralPath $full -PathType Leaf
     $actual = ''
     if ($exists) { $actual = Get-ClayPotatoSha256 -Path $full }
-    return [pscustomobject][ordered]@{
+    $apiName = if ($p.PSObject.Properties['api'] -and $p.api) { [string]$p.api } elseif ($proxyKey -eq 'proxy9') { 'DX9' } else { 'DX11' }
+    $vtableIndex = if ($p.PSObject.Properties['vtableIndex']) { [int]$p.vtableIndex } else { 0 }
+    $out = [ordered]@{
         path = $full
         exists = [bool]$exists
         expectedSha256 = $expected
         actualSha256 = $actual
         sha256Match = [bool]($exists -and $actual -eq $expected)
-        version = [string]$Config.proxy.version
-        fileName = [string]$Config.proxy.fileName
-        iniFileName = [string]$Config.proxy.iniFileName
-        sourcePath = ([string]$Config.proxy.sourcePath) -replace '/', '\'
-        architecture = [string]$Config.proxy.architecture
-        vtableIndex = [int]$Config.proxy.vtableIndex
-        nativeClampMin = [decimal]$Config.proxy.nativeClampMin
-        nativeClampMax = [decimal]$Config.proxy.nativeClampMax
-        exports = @($Config.proxy.exports)
+        version = [string]$p.version
+        fileName = [string]$p.fileName
+        iniFileName = [string]$p.iniFileName
+        sourcePath = ([string]$p.sourcePath) -replace '/', '\'
+        architecture = [string]$p.architecture
+        vtableIndex = $vtableIndex
+        nativeClampMin = [decimal]$p.nativeClampMin
+        nativeClampMax = [decimal]$p.nativeClampMax
+        exports = @($p.exports)
+        api = $apiName
+        proxyKey = $proxyKey
+        name = [string]$p.name
     }
+    if ($p.PSObject.Properties['createDeviceVtableIndex']) { $out['createDeviceVtableIndex'] = [int]$p.createDeviceVtableIndex }
+    if ($p.PSObject.Properties['resetVtableIndex']) { $out['resetVtableIndex'] = [int]$p.resetVtableIndex }
+    if ($p.PSObject.Properties['stateBlockVtableIndex']) { $out['stateBlockVtableIndex'] = [int]$p.stateBlockVtableIndex }
+    if ($p.PSObject.Properties['samplerState']) { $out['samplerState'] = [string]$p.samplerState }
+    return [pscustomobject]$out
 }
 
 function Test-ClayPotatoProxyPackage {
-    param($Config = $null)
+    param(
+        $Config = $null,
+        [string]$Api = 'D3D11'
+    )
     if (-not $Config) { $Config = Get-ClayPotatoConfig }
-    $info = Get-ClayPotatoProxyInfo -Config $Config
+    $info = Get-ClayPotatoProxyInfo -Config $Config -Api $Api
     $errorText = ''
     if (-not $info.exists) {
         $errorText = "Pinned proxy DLL is missing: $($info.path)"
@@ -184,7 +204,7 @@ function Get-ClayPotatoPeInfo {
         return [pscustomobject][ordered]@{
             isPe = $false; is64Bit = $false; architecture = ''; machine = ''; sha256 = ''
             fileSize = [int64]0; error = 'No path supplied.'; importedDlls = @(); apis = @()
-            d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
+            d3d9Imports = @(); d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
         }
     }
     $full = Get-ClayPotatoNormalizedPath -Path $Path
@@ -192,7 +212,7 @@ function Get-ClayPotatoPeInfo {
         return [pscustomobject][ordered]@{
             isPe = $false; is64Bit = $false; architecture = ''; machine = ''; sha256 = ''
             fileSize = [int64]0; error = 'File not found.'; importedDlls = @(); apis = @()
-            d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
+            d3d9Imports = @(); d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
         }
     }
     $fi = Get-Item -LiteralPath $full -ErrorAction SilentlyContinue
@@ -243,6 +263,7 @@ function Get-ClayPotatoPeInfo {
         error = [string]$raw.Error
         importedDlls = @($raw.ImportedDlls)
         apis = @($raw.DetectedApis)
+        d3d9Imports = @($raw.D3D9Imports)
         d3d11Imports = @($raw.D3D11Imports)
         dxgiImports = @($raw.DxgiImports)
         importEntries = @($importEntries)
@@ -582,35 +603,115 @@ function Get-ClayPotatoFeatureReport {
     param($Candidate, $Config = $null, [object[]]$Catalog = @())
     if (-not $Config) { $Config = Get-ClayPotatoConfig }
     if (@($Catalog).Count -eq 0) { $Catalog = Get-ClayPotatoSignatureCatalog }
-    $proxyTest = Test-ClayPotatoProxyPackage -Config $Config
+    $proxyTest = Test-ClayPotatoProxyPackage -Config $Config -Api 'D3D11'
+    $proxy9Test = Test-ClayPotatoProxyPackage -Config $Config -Api 'D3D9'
     $allowed = @('D3D11CreateDevice', 'D3D11CreateDeviceAndSwapChain')
+    $allowed9 = @($Config.proxy9.exports | Where-Object { $_ })
+    if ($allowed9.Count -eq 0) {
+        $allowed9 = @(
+            'Direct3DCreate9', 'Direct3DCreate9Ex', 'Direct3DCreate9On12', 'Direct3DCreate9On12Ex',
+            'D3DPERF_BeginEvent', 'D3DPERF_EndEvent', 'D3DPERF_GetStatus', 'D3DPERF_QueryRepeatFrame',
+            'D3DPERF_SetMarker', 'D3DPERF_SetOptions', 'D3DPERF_SetRegion', 'DebugSetLevel', 'DebugSetMute',
+            'Direct3D9EnableMaximizedWindowedModeShim', 'Direct3DShaderValidatorCreate9',
+            'PSGPError', 'PSGPSampleTexture'
+        )
+    }
     $d3d11Imports = @($Candidate.d3d11Imports | Where-Object { $_ })
-    $unsupported = @($d3d11Imports | Where-Object { $_ -notin $allowed })
+    $d3d9Imports = @($Candidate.d3d9Imports | Where-Object { $_ })
+    $unsupported11 = @($d3d11Imports | Where-Object { $_ -notin $allowed })
+    $unsupported9 = @($d3d9Imports | Where-Object { $_ -notin $allowed9 })
+    $apis = @($Candidate.apis)
+    $dx11Detected = [bool](($apis -contains 'DX11') -or ($d3d11Imports.Count -gt 0))
+    $dx9Detected = [bool](($apis -contains 'DX9') -or ($d3d9Imports.Count -gt 0))
+    $dx11Supported = [bool]($dx11Detected -and $d3d11Imports.Count -gt 0 -and $unsupported11.Count -eq 0)
+    $dx9Supported = [bool]($dx9Detected -and $d3d9Imports.Count -gt 0 -and $unsupported9.Count -eq 0)
+    $requiredApis = @()
+    if ($dx9Supported) { $requiredApis += 'DX9' }
+    if ($dx11Supported) { $requiredApis += 'DX11' }
     $clayBlockers = New-Object System.Collections.Generic.List[string]
+    $clayWarnings = New-Object System.Collections.Generic.List[string]
     if ([string]$Candidate.architecture -ne 'x64') {
         $clayBlockers.Add("Proxy supports x64 executables only; detected architecture is '$($Candidate.architecture)'.")
     }
-    if (-not (@($Candidate.apis) -contains 'DX11')) {
-        $clayBlockers.Add('Direct3D 11 was not detected in the PE import table.')
+    if (-not $dx11Supported -and -not $dx9Supported) {
+        $apiBlockerAdded = $false
+        if ($dx11Detected) {
+            if ($d3d11Imports.Count -eq 0) {
+                $clayBlockers.Add('No static d3d11.dll imports were detected. The local D3D11 proxy needs D3D11CreateDevice or D3D11CreateDeviceAndSwapChain.')
+                $apiBlockerAdded = $true
+            } elseif ($unsupported11.Count -gt 0) {
+                $clayBlockers.Add("Unsupported d3d11.dll imports detected: $($unsupported11 -join ', '). The pinned proxy exports only D3D11CreateDevice and D3D11CreateDeviceAndSwapChain.")
+                $apiBlockerAdded = $true
+            }
+        }
+        if ($dx9Detected) {
+            if ($d3d9Imports.Count -eq 0) {
+                $clayBlockers.Add('No static d3d9.dll imports were detected. The local D3D9 proxy needs a supported d3d9.dll export such as Direct3DCreate9 or D3DPERF_EndEvent.')
+                $apiBlockerAdded = $true
+            } elseif ($unsupported9.Count -gt 0) {
+                $clayBlockers.Add("Unsupported d3d9.dll imports detected: $($unsupported9 -join ', '). The pinned D3D9 proxy exports the standard Direct3D 9 entry points and D3DPERF helpers.")
+                $apiBlockerAdded = $true
+            }
+        }
+        if (-not $dx11Detected -and -not $dx9Detected) {
+            $clayBlockers.Add('Direct3D 9 or Direct3D 11 was not detected in the PE import table.')
+            $apiBlockerAdded = $true
+        }
+        if (-not $apiBlockerAdded) {
+            $clayBlockers.Add('No supported static d3d9.dll or d3d11.dll imports were detected.')
+        }
+    } else {
+        if ($dx11Detected -and -not $dx11Supported -and $unsupported11.Count -gt 0) {
+            $clayWarnings.Add("D3D11 imports include unsupported functions: $($unsupported11 -join ', '). The D3D11 proxy will be skipped; supported D3D9 coverage still installs.")
+        }
+        if ($dx9Detected -and -not $dx9Supported -and $unsupported9.Count -gt 0) {
+            $clayWarnings.Add("D3D9 imports include unsupported functions: $($unsupported9 -join ', '). The D3D9 proxy will be skipped; supported D3D11 coverage still installs.")
+        }
     }
-    if ($d3d11Imports.Count -eq 0) {
-        $clayBlockers.Add('No static d3d11.dll imports were detected. The local proxy needs D3D11CreateDevice or D3D11CreateDeviceAndSwapChain.')
+    if (($requiredApis -contains 'DX11') -and -not $proxyTest.ok) {
+        $clayBlockers.Add("Proxy package check failed (D3D11): $($proxyTest.error)")
     }
-    if ($unsupported.Count -gt 0) {
-        $clayBlockers.Add("Unsupported d3d11.dll imports detected: $($unsupported -join ', '). The pinned proxy exports only D3D11CreateDevice and D3D11CreateDeviceAndSwapChain.")
+    if (($requiredApis -contains 'DX9') -and -not $proxy9Test.ok) {
+        $clayBlockers.Add("Proxy package check failed (D3D9): $($proxy9Test.error)")
     }
-    if (-not $proxyTest.ok) { $clayBlockers.Add("Proxy package check failed: $($proxyTest.error)") }
     if (-not (Test-ClayPotatoSafeGameDir -Directory ([string]$Candidate.directory))) {
         $clayBlockers.Add('Refusing to write into a Windows system directory.')
     }
     $clayStatus = if ($clayBlockers.Count -eq 0) { 'available' } else { 'blocked' }
-    $importOffsets = @($Candidate.importEntries | Where-Object { $_.dll -ieq 'd3d11.dll' })
+    $requiredProxies = @()
+    foreach ($apiName in @($requiredApis)) {
+        $info = if ($apiName -eq 'DX9') { $proxy9Test.info } else { $proxyTest.info }
+        $section = if ($apiName -eq 'DX9') { $Config.proxy9 } else { $Config.proxy }
+        $requiredProxies += [pscustomobject][ordered]@{
+            api = $apiName
+            proxyKey = [string]$info.proxyKey
+            name = [string]$info.name
+            fileName = [string]$info.fileName
+            version = [string]$info.version
+            vtableIndex = [int]$info.vtableIndex
+            expectedSha256 = [string]$info.expectedSha256
+            actualSha256 = [string]$info.actualSha256
+            path = [string]$info.path
+            sourcePath = [string]$info.sourcePath
+            iniFileName = [string]$info.iniFileName
+            biasMin = [decimal]$section.biasMin
+            biasMax = [decimal]$section.biasMax
+            nativeClampMin = [decimal]$section.nativeClampMin
+            nativeClampMax = [decimal]$section.nativeClampMax
+            exports = @($section.exports)
+        }
+    }
+    $unsupported = @($unsupported11 + $unsupported9)
+    $d3d9Offsets = @($Candidate.importEntries | Where-Object { $_.dll -ieq 'd3d9.dll' })
+    $d3d11Offsets = @($Candidate.importEntries | Where-Object { $_.dll -ieq 'd3d11.dll' })
+    $importOffsets = @($d3d11Offsets + $d3d9Offsets)
     $clay = [pscustomobject][ordered]@{
         id = 'clay-potato'
-        label = 'Full Clay Potato (D3D11 Sampler Bias Proxy)'
+        label = 'Full Clay Potato (D3D9/D3D11 Sampler Bias Proxy)'
         status = $clayStatus
         available = [bool]($clayStatus -eq 'available')
         blockers = @($clayBlockers.ToArray())
+        warnings = @($clayWarnings.ToArray())
         biasMin = [decimal]$Config.proxy.biasMin
         biasMax = [decimal]$Config.proxy.biasMax
         nativeClampMin = [decimal]$Config.proxy.nativeClampMin
@@ -618,11 +719,38 @@ function Get-ClayPotatoFeatureReport {
         vtableIndex = [int]$Config.proxy.vtableIndex
         proxy = $proxyTest.info
         proxyError = $proxyTest.error
+        proxy9 = $proxy9Test.info
+        proxy9Error = $proxy9Test.error
+        requiredProxies = @($requiredProxies)
         allowedImports = @($allowed)
+        allowedD3D11Imports = @($allowed)
+        allowedD3D9Imports = @($allowed9)
         detectedImports = @($d3d11Imports)
+        detectedD3D11Imports = @($d3d11Imports)
+        detectedD3D9Imports = @($d3d9Imports)
         unsupportedImports = @($unsupported)
+        unsupportedD3D11Imports = @($unsupported11)
+        unsupportedD3D9Imports = @($unsupported9)
         importOffsets = @($importOffsets)
-        note = 'Static DX11 import detection only. No live game memory is read or patched; sampler bias is applied inside the local proxy DLL.'
+        d3d11ImportOffsets = @($d3d11Offsets)
+        d3d9ImportOffsets = @($d3d9Offsets)
+        apiSupport = [pscustomobject][ordered]@{
+            DX9 = [pscustomobject][ordered]@{
+                detected = $dx9Detected
+                supported = $dx9Supported
+                required = [bool]($requiredApis -contains 'DX9')
+                imports = @($d3d9Imports)
+                unsupportedImports = @($unsupported9)
+            }
+            DX11 = [pscustomobject][ordered]@{
+                detected = $dx11Detected
+                supported = $dx11Supported
+                required = [bool]($requiredApis -contains 'DX11')
+                imports = @($d3d11Imports)
+                unsupportedImports = @($unsupported11)
+            }
+        }
+        note = 'Static DX9/DX11 import detection only. No live game memory is read or patched; sampler bias is applied inside the local proxy DLL(s).'
     }
 
     $noGrassBlockers = New-Object System.Collections.Generic.List[string]
@@ -647,6 +775,7 @@ function Get-ClayPotatoFeatureReport {
             $noGrassStatus = 'available'
         }
         if ($selectedConfig.hasManagedBlock) {
+            $noGrassStatus = 'blocked'
             $noGrassBlockers.Add('A RIGKIT no-grass block already exists in the selected Engine.ini without an active manifest.')
         }
     }
@@ -677,6 +806,7 @@ function Get-ClayPotatoFeatureReport {
         clayPotato = $clay
         noGrass = $noGrass
         proxyTest = $proxyTest
+        proxy9Test = $proxy9Test
     }
 }
 
@@ -719,6 +849,7 @@ function New-ClayPotatoGameCandidate {
         sha256 = [string]$pe.sha256
         fileSize = [int64]$pe.fileSize
         apis = @($pe.apis)
+        d3d9Imports = @($pe.d3d9Imports)
         d3d11Imports = @($pe.d3d11Imports)
         dxgiImports = @($pe.dxgiImports)
         importedDlls = @($pe.importedDlls)
@@ -1060,19 +1191,27 @@ function Format-ClayPotatoGameScanReport {
         $clay = $g.features.clayPotato
         $ng = $g.features.noGrass
         $clayTag = if ($clay.available) { '[OK]' } else { '[BLOCKED]' }
-        $lines.Add("  Full Clay Potato $clayTag | bias 0.00 to +$([string]$clay.biasMax) | proxy $($clay.proxy.version) | vtable[$($clay.vtableIndex)]")
+        $proxyDesc = @($clay.requiredProxies | ForEach-Object { "$($_.api) $($_.fileName) v$($_.version) vtable[$($_.vtableIndex)]" }) -join ', '
+        if (-not $proxyDesc) { $proxyDesc = 'no supported proxy selected' }
+        $lines.Add("  Full Clay Potato $clayTag | bias 0.00 to +$([string]$clay.biasMax) | $proxyDesc")
         if ($clay.available) {
-            $lines.Add("    D3D11 imports: $(@($clay.detectedImports) -join ', ')")
+            if (@($clay.detectedImports).Count -gt 0) {
+                $lines.Add("    D3D11 imports: $(@($clay.detectedImports) -join ', ')")
+            }
+            if (@($clay.detectedD3D9Imports).Count -gt 0) {
+                $lines.Add("    D3D9 imports: $(@($clay.detectedD3D9Imports) -join ', ')")
+            }
+            foreach ($w in @($clay.warnings | Select-Object -First 2)) { $lines.Add("    Note: $w") }
         } else {
             foreach ($b in @($clay.blockers | Select-Object -First 2)) { $lines.Add("    Reason: $b") }
         }
         $offsets = @($clay.importOffsets)
         if ($offsets.Count -gt 0) {
-            foreach ($o in @($offsets | Select-Object -First 4)) {
-                $lines.Add("    Offset: $($o.function) IAT RVA $($o.iatRvaHex) file $($o.iatFileOffsetHex) hint/name RVA $($o.nameRvaHex)")
+            foreach ($o in @($offsets | Select-Object -First 8)) {
+                $lines.Add("    Offset: $($o.function) IAT RVA $($o.iatRvaHex) file $($o.iatFileOffsetHex) hint/name RVA $($o.nameRvaHex) [$($o.dll)]")
             }
         } else {
-            $lines.Add('    Offset: no d3d11.dll import entry detected')
+            $lines.Add('    Offset: no d3d9.dll or d3d11.dll import entry detected')
         }
         $ngTag = if ($ng.available) { '[OK]' } elseif ($ng.status -eq 'blocked') { '[BLOCKED]' } else { '[UNAVAILABLE]' }
         $lines.Add("  No Grass / Vegetation $ngTag | config-file feature only")
@@ -1096,7 +1235,7 @@ function Format-ClayPotatoGameScanReport {
         $matches = @($g.signatureMatches)
         if ($matches.Count -gt 0) {
             $lines.Add('  Signature offsets (read-only, capped per pattern):')
-            foreach ($grp in @($matches | Group-Object id | Select-Object -First 8)) {
+            foreach ($grp in @($matches | Group-Object id | Select-Object -First 12)) {
                 $first = $grp.Group[0]
                 $lines.Add("    $($first.id) [$($first.section)] file $($first.fileOffsetHex) RVA $($first.rvaHex) $($first.encoding) x$($grp.Count)")
             }
@@ -1125,7 +1264,7 @@ function ConvertTo-ClayPotatoBiasValue {
     }
     $rounded = [decimal]::Round($parsed, 2)
     if ($rounded -lt $min -or $rounded -gt $max) {
-        throw "Texture bias must be from $min to $max (local D3D11 proxy range; official DXVK clamps at +1.0)."
+        throw "Texture bias must be from $min to $max (local proxy range; official DXVK clamps at +1.0)."
     }
     return $rounded
 }
@@ -1159,7 +1298,7 @@ function Get-ClayPotatoProxyIniContent {
     $section = if ($Config.proxy.iniSection) { [string]$Config.proxy.iniSection } else { 'ClayPotato' }
     $lines = @(
         '; RIGKIT Clay Potato Lab - generated by RIGKIT v4.0.0',
-        '; Experimental local D3D11 sampler-bias proxy. NOT official DXVK.',
+        '; Experimental local D3D9/D3D11 sampler-bias proxy. NOT official DXVK.',
         '; Restore through RIGKIT; this file is recorded in a RIGKIT manifest.',
         "[$section]",
         "Bias=$(Format-ClayPotatoBiasValue -Value $Bias)",
@@ -1234,6 +1373,7 @@ function Get-ClayPotatoManifestList {
             targetDir = if ($m.PSObject.Properties['targetDir']) { [string]$m.targetDir } else { '' }
             bias = if ($m.PSObject.Properties['bias']) { [string]$m.bias } else { '' }
             noGrass = [bool]($m.PSObject.Properties['includeNoGrass'] -and $m.includeNoGrass)
+            noGrassSkipped = [bool]($m.PSObject.Properties['noGrassSkipped'] -and $m.noGrassSkipped)
             installedAt = if ($m.PSObject.Properties['installedAt']) { [string]$m.installedAt } else { '' }
             uninstalled = $uninstalled
         })
@@ -1298,21 +1438,34 @@ function New-ClayPotatoInstallPlan {
         $blockers.Add('A RIGKIT Clay Potato manifest is already active for this folder. Restore it before installing again.')
     }
 
-    $proxyFileName = if ($cfg.proxy.fileName) { [string]$cfg.proxy.fileName } else { 'd3d11.dll' }
     $iniFileName = if ($cfg.proxy.iniFileName) { [string]$cfg.proxy.iniFileName } else { 'claypotato.ini' }
-    $allowedWrapper = @($proxyFileName.ToLowerInvariant(), $iniFileName.ToLowerInvariant())
+    $allowedNameList = New-Object System.Collections.Generic.List[string]
+    foreach ($wrapperName in @($cfg.proxy.fileName, $cfg.proxy9.fileName, $cfg.proxy.iniFileName, $cfg.proxy9.iniFileName)) {
+        if ([string]::IsNullOrWhiteSpace([string]$wrapperName)) { continue }
+        $lowerName = ([string]$wrapperName).ToLowerInvariant()
+        if (-not $allowedNameList.Contains($lowerName)) { $allowedNameList.Add($lowerName) }
+    }
+    $allowedWrapper = @($allowedNameList.ToArray())
     $required = New-Object System.Collections.Generic.List[object]
     $conflicts = New-Object System.Collections.Generic.List[object]
 
     $proxyInfo = $clay.proxy
-    $required.Add([pscustomobject][ordered]@{
-        name = $proxyFileName
-        kind = 'proxy'
-        sourcePath = [string]$proxyInfo.path
-        expectedSha256 = [string]$proxyInfo.expectedSha256
-        content = ''
-        destinationPath = (Join-Path $targetDir $proxyFileName)
-    })
+    foreach ($rp in @($clay.requiredProxies)) {
+        if (-not $rp) { continue }
+        $proxyFileName = [string]$rp.fileName
+        $required.Add([pscustomobject][ordered]@{
+            name = $proxyFileName
+            kind = 'proxy'
+            api = [string]$rp.api
+            proxyKey = [string]$rp.proxyKey
+            version = [string]$rp.version
+            vtableIndex = [int]$rp.vtableIndex
+            sourcePath = [string]$rp.path
+            expectedSha256 = [string]$rp.expectedSha256
+            content = ''
+            destinationPath = (Join-Path $targetDir $proxyFileName)
+        })
+    }
     $iniContent = Get-ClayPotatoProxyIniContent -Config $cfg -Bias $biasValue
     $required.Add([pscustomobject][ordered]@{
         name = $iniFileName
@@ -1358,22 +1511,36 @@ function New-ClayPotatoInstallPlan {
     }
 
     $configEdit = $null
+    $noGrassRequested = [bool]$IncludeNoGrass
+    $noGrassSkipped = $false
+    $noGrassSkipReasons = New-Object System.Collections.Generic.List[string]
     if ($IncludeNoGrass) {
+        $ngReasons = New-Object System.Collections.Generic.List[string]
         if (-not $ng.available -or -not $ng.selectedConfig) {
-            foreach ($b in @($ng.blockers)) { if ($b) { $blockers.Add("No Grass unavailable: $([string]$b)") } }
-            if (@($ng.blockers).Count -eq 0) { $blockers.Add('No Grass unavailable: no plaintext Engine.ini config was found.') }
+            $ngBlockers = @($ng.blockers | Where-Object { $_ })
+            if ($ngBlockers.Count -gt 0) {
+                foreach ($b in $ngBlockers) { $ngReasons.Add([string]$b) }
+            } else {
+                $ngReasons.Add('No plaintext UE4 Engine.ini config was found.')
+            }
         } else {
             $cfgPath = [string]$ng.selectedConfig.path
+            $cfgOk = $true
             if (-not (Test-ClayPotatoPlainTextFile -Path $cfgPath)) {
-                $blockers.Add('Selected Engine.ini is not readable plaintext; no-grass editing is blocked.')
+                $ngReasons.Add('Selected Engine.ini is not readable plaintext; no-grass editing is blocked.')
+                $cfgOk = $false
             } elseif ([string]$ng.selectedConfig.fileName -ine 'Engine.ini') {
-                $blockers.Add('Selected config is not Engine.ini; no-grass editing is blocked.')
-            } else {
+                $ngReasons.Add('Selected config is not Engine.ini; no-grass editing is blocked.')
+                $cfgOk = $false
+            }
+            if ($cfgOk) {
                 $originalText = ''
-                try { $originalText = [System.IO.File]::ReadAllText($cfgPath) } catch { $blockers.Add("Could not read selected Engine.ini: $($_.Exception.Message)") }
-                if ($originalText.Contains([string]$cfg.noGrass.markerStart)) {
-                    $blockers.Add('A RIGKIT no-grass block already exists in the selected Engine.ini.')
-                } else {
+                try { $originalText = [System.IO.File]::ReadAllText($cfgPath) } catch { $ngReasons.Add("Could not read selected Engine.ini: $($_.Exception.Message)"); $cfgOk = $false }
+                if ($cfgOk -and $originalText.Contains([string]$cfg.noGrass.markerStart)) {
+                    $ngReasons.Add('A RIGKIT no-grass block already exists in the selected Engine.ini.')
+                    $cfgOk = $false
+                }
+                if ($cfgOk) {
                     $block = Get-ClayPotatoNoGrassBlock -Config $cfg
                     $editedText = Get-ClayPotatoEditedIniContent -Original $originalText -Block $block
                     $fi = Get-Item -LiteralPath $cfgPath -ErrorAction SilentlyContinue
@@ -1395,29 +1562,38 @@ function New-ClayPotatoInstallPlan {
                 }
             }
         }
+        if ($ngReasons.Count -gt 0) {
+            $noGrassSkipped = $true
+            foreach ($r in $ngReasons) { $noGrassSkipReasons.Add([string]$r) }
+        }
     }
+    $effectiveNoGrass = [bool]($IncludeNoGrass -and $configEdit)
 
-    $warnings.Add('Experimental and educational only. Full Clay Potato uses a local unsigned d3d11.dll proxy, NOT official DXVK.')
+    $warnings.Add('Experimental and educational only. Full Clay Potato uses local unsigned proxy DLL(s) (d3d9.dll and/or d3d11.dll as selected for the game), NOT official DXVK.')
     $warnings.Add('Anti-cheat and online game policies may reject local proxy DLLs. Use only on games you own and accept the risk.')
-    $warnings.Add('Overlays (Steam, Discord, RTSS, MSI Afterburner, Game Bar) can conflict with the local d3d11.dll proxy.')
+    $warnings.Add('Overlays (Steam, Discord, RTSS, MSI Afterburner, Game Bar) can conflict with local proxy DLL(s).')
     $warnings.Add('Texture bias changes mip sampling only. Native resolution is preserved; no resolution scaling or automatic clay preset is applied.')
     $warnings.Add('Results vary by game and no FPS gain is promised. Close the game before installing; restart it after install.')
     if ($biasValue -eq 0) {
         $warnings.Add('Bias is 0.00: the proxy will be installed but left in passthrough mode (vtable not patched).')
     } else {
-        $warnings.Add("Texture bias +$biasText will be written to $iniFileName. Valid local proxy range is 0.00 to +$([string]$cfg.proxy.biasMax); the DLL clamps MipLODBias to -16.0 to +15.99.")
+        $warnings.Add("Texture bias +$biasText will be written to $iniFileName. Valid local proxy range is 0.00 to +$([string]$cfg.proxy.biasMax); the DLL clamps mip bias to -16.0 to +15.99.")
     }
     if ($IncludeNoGrass -and $configEdit) {
         $warnings.Add("No Grass will append a marked [$($cfg.noGrass.section)] block to the plaintext config: $($configEdit.path)")
         $warnings.Add('No Grass removes field grass/foliage assets through UE4 cvars only. Results vary by game; some games may ignore cvars or regenerate configs on launch.')
     }
+    if ($noGrassRequested -and $noGrassSkipped) {
+        $warnings.Add("No Grass skipped for this install; Clay Potato will install clay-only without config edits. Reason: $(@($noGrassSkipReasons.ToArray()) -join ' ')")
+    }
     if ($conflicts.Count -gt 0) {
         $warnings.Add('Existing wrapper file(s) will be backed up and replaced only after explicit OVERWRITE approval. Restore brings the backed-up files back.')
     }
-    $warnings.Add('Files are written only inside the selected game folder and the selected plaintext Engine.ini. RIGKIT never writes to System32 or SysWOW64.')
-    if ($ng.encryptedEngineDetected -and -not $IncludeNoGrass) {
+    $warnings.Add('Files are written only inside the selected game folder and, when No Grass is included, the selected plaintext Engine.ini. RIGKIT never writes to System32 or SysWOW64.')
+    if ($ng.encryptedEngineDetected -and (-not $IncludeNoGrass -or $noGrassSkipped)) {
         $warnings.Add('Encrypted UE4 config (.ini.Encrypt) detected. No Grass stays blocked for encrypted profiles; RIGKIT never decrypts or bypasses them.')
     }
+    foreach ($cw in @($clay.warnings | Where-Object { $_ })) { $warnings.Add([string]$cw) }
 
     $canInstall = [bool]($blockers.Count -eq 0)
     return [pscustomobject][ordered]@{
@@ -1430,9 +1606,13 @@ function New-ClayPotatoInstallPlan {
         apis = @($Game.apis)
         bias = $biasText
         biasValue = $biasValue
-        includeNoGrass = [bool]$IncludeNoGrass
+        includeNoGrass = $effectiveNoGrass
+        requestedNoGrass = [bool]$noGrassRequested
+        noGrassSkipped = [bool]$noGrassSkipped
+        noGrassSkipReasons = @($noGrassSkipReasons.ToArray())
         featureReport = $features
         proxy = $proxyInfo
+        proxies = @($clay.requiredProxies)
         requiredFiles = @($required.ToArray())
         conflicts = @($conflicts.ToArray())
         configEdit = $configEdit
@@ -1453,8 +1633,11 @@ function Format-ClayPotatoInstallPlan {
     $lines.Add('RIGKIT Clay Potato Lab - Install Preview (read-only)')
     $lines.Add("Game: $($Plan.gameName) [$($Plan.architecture)]")
     $lines.Add("Target: $($Plan.targetExe)")
-    $lines.Add("Texture bias: +$($Plan.bias) (local D3D11 proxy; vtable[$($Plan.proxy.vtableIndex)])")
-    $lines.Add("No Grass / Vegetation: $(if ($Plan.includeNoGrass) { 'ON (plaintext Engine.ini block)' } else { 'OFF' })")
+    $proxyParts = @($Plan.proxies | ForEach-Object { "$($_.api) $($_.fileName) vtable[$($_.vtableIndex)]" }) -join ', '
+    if (-not $proxyParts) { $proxyParts = "no supported proxy selected" }
+    $lines.Add("Texture bias: +$($Plan.bias) (local proxy: $proxyParts)")
+    $ngState = if ($Plan.includeNoGrass) { 'ON (plaintext Engine.ini block)' } elseif ($Plan.PSObject.Properties['noGrassSkipped'] -and $Plan.noGrassSkipped) { 'SKIPPED (requested ON; clay-only fallback, no config edit)' } else { 'OFF' }
+    $lines.Add("No Grass / Vegetation: $ngState")
     $lines.Add('')
     $lines.Add('Files:')
     foreach ($rf in @($Plan.requiredFiles)) {
@@ -1511,6 +1694,9 @@ function Invoke-ClayPotatoInstall {
         targetDir = ''
         bias = ''
         includeNoGrass = $false
+        requestedNoGrass = $false
+        noGrassSkipped = $false
+        noGrassSkipReasons = @()
         filesWritten = 0
         configEdited = $false
         backedUp = 0
@@ -1528,6 +1714,8 @@ function Invoke-ClayPotatoInstall {
         if (-not $Plan -or -not $Plan.PSObject.Properties['kind'] -or [string]$Plan.kind -ne 'RigKitClayPotatoInstallPlan') {
             throw 'Install refused: a valid preview plan is required.'
         }
+        $planRequestedNoGrass = if ($Plan.PSObject.Properties['requestedNoGrass']) { [bool]$Plan.requestedNoGrass } else { [bool]$Plan.includeNoGrass }
+        $planSkipReasons = if ($Plan.PSObject.Properties['noGrassSkipReasons']) { @($Plan.noGrassSkipReasons) } else { @() }
         $freshCand = New-ClayPotatoGameCandidate -ExePath ([string]$Plan.targetExe) -Source 'PlanRevalidate'
         if (-not $freshCand) { throw 'Install refused: could not re-validate the selected game executable.' }
         $fresh = New-ClayPotatoInstallPlan -Game $freshCand -Bias ([string]$Plan.bias) -IncludeNoGrass:([bool]$Plan.includeNoGrass)
@@ -1535,6 +1723,19 @@ function Invoke-ClayPotatoInstall {
         $report.targetDir = [string]$fresh.targetDir
         $report.bias = [string]$fresh.bias
         $report.includeNoGrass = [bool]$fresh.includeNoGrass
+        $report.requestedNoGrass = [bool]$planRequestedNoGrass
+        $report.noGrassSkipped = [bool]($planRequestedNoGrass -and -not $fresh.includeNoGrass)
+        if ($report.noGrassSkipped) {
+            $freshSkipReasons = if ($fresh.PSObject.Properties['noGrassSkipReasons']) { @($fresh.noGrassSkipReasons | Where-Object { $_ }) } else { @() }
+            $plannedSkipReasons = @($planSkipReasons | Where-Object { $_ })
+            if ($freshSkipReasons.Count -gt 0) {
+                $report.noGrassSkipReasons = @($freshSkipReasons)
+            } elseif ($plannedSkipReasons.Count -gt 0) {
+                $report.noGrassSkipReasons = @($plannedSkipReasons)
+            } else {
+                $report.noGrassSkipReasons = @('No Grass was requested but skipped; Clay Potato installed clay-only without config edits.')
+            }
+        }
         if (-not $fresh.canInstall) {
             throw "Install refused: $(@($fresh.blockers) -join '; ')"
         }
@@ -1676,6 +1877,26 @@ function Invoke-ClayPotatoInstall {
             $report.configEdited = $true
         }
 
+        $proxyMetaList = New-Object System.Collections.Generic.List[object]
+        foreach ($rf in @($fresh.requiredFiles | Where-Object { $_.kind -eq 'proxy' })) {
+            $apiLabel = if ($rf.PSObject.Properties['api']) { [string]$rf.api } else { '' }
+            $versionLabel = if ($rf.PSObject.Properties['version']) { [string]$rf.version } else { '' }
+            $vtLabel = if ($rf.PSObject.Properties['vtableIndex']) { [int]$rf.vtableIndex } else { 0 }
+            $proxyMetaList.Add([pscustomobject][ordered]@{
+                name = [string]$rf.name
+                api = $apiLabel
+                version = $versionLabel
+                vtableIndex = $vtLabel
+                sha256 = [string]$rf.expectedSha256
+            })
+        }
+        $primaryProxy = $null
+        foreach ($pm in $proxyMetaList) { if ($pm.api -eq 'DX11') { $primaryProxy = $pm; break } }
+        if (-not $primaryProxy -and $proxyMetaList.Count -gt 0) { $primaryProxy = $proxyMetaList[0] }
+        $manifestSkipReasons = @($report.noGrassSkipReasons)
+        if ($report.noGrassSkipped -and $manifestSkipReasons.Count -eq 0 -and $Plan.PSObject.Properties['noGrassSkipReasons']) {
+            $manifestSkipReasons = @($Plan.noGrassSkipReasons)
+        }
         $manifest = [pscustomobject][ordered]@{
             kind = 'RigKitClayPotatoManifest'
             schemaVersion = 1
@@ -1687,12 +1908,16 @@ function Invoke-ClayPotatoInstall {
             architecture = [string]$fresh.architecture
             bias = [string]$fresh.bias
             includeNoGrass = [bool]$fresh.includeNoGrass
+            requestedNoGrass = [bool]$planRequestedNoGrass
+            noGrassSkipped = [bool]$report.noGrassSkipped
+            noGrassSkipReasons = @($manifestSkipReasons)
             noGrassMarkers = @{
                 start = [string]$cfg.noGrass.markerStart
                 end = [string]$cfg.noGrass.markerEnd
             }
-            proxyVersion = [string]$fresh.proxy.version
-            proxySha256 = [string]$fresh.proxy.expectedSha256
+            proxyVersion = if ($primaryProxy) { [string]$primaryProxy.version } else { [string]$fresh.proxy.version }
+            proxySha256 = if ($primaryProxy) { [string]$primaryProxy.sha256 } else { [string]$fresh.proxy.expectedSha256 }
+            proxies = @($proxyMetaList.ToArray())
             installedAt = (Get-Date).ToString('o')
             installedBy = 'RIGKIT v4.0.0'
             uninstalled = $false
@@ -1704,7 +1929,7 @@ function Invoke-ClayPotatoInstall {
         $report.ok = $true
         $report.manifestPath = $manifestPath
         $report.results = @($resultList.ToArray())
-        Write-ClayPotatoLog "Installed Clay Potato proxy bias=+$($fresh.bias) noGrass=$($fresh.includeNoGrass) into $($fresh.targetDir) for $($fresh.gameName); manifest $manifestPath; files=$($fileEntries.Count); configEdits=$($configEntries.Count); backedUp=$($report.backedUp)"
+        Write-ClayPotatoLog "Installed Clay Potato proxy bias=+$($fresh.bias) noGrass=$($fresh.includeNoGrass) requestedNoGrass=$planRequestedNoGrass skippedNoGrass=$($report.noGrassSkipped) into $($fresh.targetDir) for $($fresh.gameName); manifest $manifestPath; files=$($fileEntries.Count); configEdits=$($configEntries.Count); backedUp=$($report.backedUp)"
         return [pscustomobject]$report
     } catch {
         $err = $_.Exception.Message
@@ -1759,15 +1984,18 @@ function Get-ClayPotatoRestoreActions {
     $targetDir = [string]$Manifest.targetDir
     $targetOk = Test-ClayPotatoSafeGameDir -Directory $targetDir
     $cfg = Get-ClayPotatoConfig
-    $proxyFileName = if ($cfg.proxy.fileName) { [string]$cfg.proxy.fileName } else { 'd3d11.dll' }
-    $iniFileName = if ($cfg.proxy.iniFileName) { [string]$cfg.proxy.iniFileName } else { 'claypotato.ini' }
-    $allowedWrapper = @($proxyFileName.ToLowerInvariant(), $iniFileName.ToLowerInvariant())
+    $allowedWrapper = New-Object System.Collections.Generic.List[string]
+    foreach ($wrapperName in @($cfg.proxy.fileName, $cfg.proxy9.fileName, $cfg.proxy.iniFileName, $cfg.proxy9.iniFileName)) {
+        if ([string]::IsNullOrWhiteSpace([string]$wrapperName)) { continue }
+        $lowerName = ([string]$wrapperName).ToLowerInvariant()
+        if (-not $allowedWrapper.Contains($lowerName)) { $allowedWrapper.Add($lowerName) }
+    }
 
     foreach ($f in @($Manifest.files)) {
         if (-not $f) { continue }
         $name = [string]$f.name
         $action = ([string]$f.action).ToLowerInvariant()
-        if ($allowedWrapper -notcontains $name.ToLowerInvariant()) {
+        if (-not $allowedWrapper.Contains($name.ToLowerInvariant())) {
             $actions.Add([pscustomobject][ordered]@{ name = $name; kind = [string]$f.kind; action = $action; status = 'blocked'; destinationPath = ''; backupPath = ''; reason = 'Unexpected file name in manifest; skipped.'; installedSha256 = '' })
             continue
         }
@@ -1891,7 +2119,11 @@ function Get-ClayPotatoRestorePreview {
     $lines.Add('RIGKIT Clay Potato Lab - Restore Preview (read-only)')
     $lines.Add("Game: $($m.gameName)")
     $lines.Add("Target: $($m.targetExe)")
-    $lines.Add("Texture bias: +$([string]$m.bias) | No Grass: $(if ($m.includeNoGrass) { 'ON' } else { 'OFF' })")
+    $ngPreviewText = if ($m.includeNoGrass) { 'ON' } elseif ($m.PSObject.Properties['requestedNoGrass'] -and [bool]$m.requestedNoGrass) { 'OFF (requested ON, skipped clay-only)' } else { 'OFF' }
+    $lines.Add("Texture bias: +$([string]$m.bias) | No Grass: $ngPreviewText")
+    if ($m.PSObject.Properties['proxies'] -and @($m.proxies).Count -gt 0) {
+        $lines.Add("Proxies: $(@($m.proxies | ForEach-Object { "$($_.name) ($($_.api))" }) -join ', ')")
+    }
     if ($m.PSObject.Properties['uninstalled'] -and [bool]$m.uninstalled) {
         $lines.Add('Status: this manifest is already marked as uninstalled.')
     }
@@ -2110,13 +2342,13 @@ function Show-ClayPotatoBiasMenu {
             @{ Key = '2'; Label = '+3.00 - medium clay'; Color = $cyn; Desc = 'Adds 3.0 to MipLODBias on mip samplers' },
             @{ Key = '3'; Label = '+6.00 - heavy clay'; Color = $yel; Desc = 'Strong blur; results vary by game' },
             @{ Key = '4'; Label = '+10.00 - extreme'; Color = $yel; Desc = 'Very heavy mip blur; experimental' },
-            @{ Key = '5'; Label = '+15.99 - maximum proxy clamp'; Color = $red; Desc = 'D3D11 native upper clamp in the local proxy' },
+            @{ Key = '5'; Label = '+15.99 - maximum proxy clamp'; Color = $red; Desc = 'Native Direct3D upper clamp in the local proxy' },
             @{ Key = 'C'; Label = 'Custom value (0.00 to +15.99)'; Color = $cyn; Desc = 'Enter a decimal value manually' },
             @{ Key = 'B'; Label = 'Back to Clay Potato Lab'; Color = $gry; Desc = "Current: +$current" }
         )
         $header = {
             Show-ClayPotatoBanner
-            Write-Host "  ${cyn}:: FULL CLAY POTATO TEXTURE BIAS ::$rst   ${gry}Local D3D11 proxy (not DXVK)$rst"
+            Write-Host "  ${cyn}:: FULL CLAY POTATO TEXTURE BIAS ::$rst   ${gry}Local D3D9/D3D11 proxy (not DXVK)$rst"
             Write-Host "  ${slv}Next install:$rst ${wht}+$current$rst   ${gry}Range 0.00 to +15.99; DLL clamps to -16.0 to +15.99.$rst"
             Write-Host "  ${gry}Sampler MipLODBias only. Native resolution is kept; no resolution scaling or auto preset.$rst"
             Write-Host ''
@@ -2153,15 +2385,17 @@ function Get-ClayPotatoScopeLines {
     $lines.Add('Game offset detection is read-only: static PE import RVA/file offsets and string offsets.')
     $lines.Add('RIGKIT never attaches to a game process, never reads live game memory, and never decrypts .ini.Encrypt.')
     $lines.Add('')
-    $lines.Add('Full Clay Potato: local x64 d3d11.dll proxy forwarded to System32\\d3d11.dll.')
-    $lines.Add('  Patches ID3D11Device vtable index 23 (CreateSamplerState) and adjusts MipLODBias.')
-    $lines.Add('  Needs a DX11 x64 executable importing D3D11CreateDevice or D3D11CreateDeviceAndSwapChain.')
+    $lines.Add('Full Clay Potato: local x64 d3d9.dll and/or d3d11.dll proxy forwarded to System32.')
+    $lines.Add('  D3D9 patches IDirect3DDevice9 vtable index 69 (SetSamplerState), Reset, and state blocks.')
+    $lines.Add('  D3D11 patches ID3D11Device vtable index 23 (CreateSamplerState) and adjusts MipLODBias.')
+    $lines.Add('  Needs an x64 executable with supported static d3d9.dll or d3d11.dll imports.')
     $lines.Add('  User bias range 0.00 to +15.99 (wider than DXVK +1.0); DLL clamp -16.0 to +15.99.')
-    $lines.Add('  The local DLL is unsigned; some overlays, anti-cheat, or online policies may reject it.')
+    $lines.Add('  The local DLLs are unsigned; some overlays, anti-cheat, or online policies may reject them.')
     $lines.Add('  Texture sampling only; native resolution is preserved and no FPS gain is promised.')
     $lines.Add('')
     $lines.Add('No Grass / Vegetation: edits plaintext UE4 Engine.ini [SystemSettings] only.')
     $lines.Add('  RIGKIT does not support encrypted Engine.ini.Encrypt profiles and never bypasses them.')
+    $lines.Add('  If blocked or unavailable, preview warns and the install falls back to clay-only with no config edit.')
     $lines.Add('  Results vary by game; some titles may ignore the cvars or regenerate configs.')
     $lines.Add('')
     $lines.Add('Every install is preview-first with typed OVERWRITE (if needed), typed CLAY, per-game manifest in Backups\\ClayPotato.')
@@ -2181,7 +2415,8 @@ function Show-ClayPotatoRestoreMenu {
     $items = @()
     for ($i = 0; $i -lt $shown.Count; $i++) {
         $m = $shown[$i]
-        $desc = Get-ClayPotatoShortText -Text "$($m.gameName) | bias +$($m.bias) | NoGrass=$($m.noGrass)" -MaxLength 62
+        $ngMenuLabel = if ($m.noGrass) { 'ON' } elseif ($m.noGrassSkipped) { 'SKIPPED' } else { 'OFF' }
+        $desc = Get-ClayPotatoShortText -Text "$($m.gameName) | bias +$($m.bias) | NoGrass=$ngMenuLabel" -MaxLength 62
         $items += @{ Key = [string]($i + 1); Label = "Restore: $($m.gameName)"; Color = $yel; Desc = $desc }
     }
     $items += @{ Key = 'B'; Label = 'Cancel'; Color = $gry; Desc = 'Return without restoring' }
@@ -2234,15 +2469,15 @@ function Show-ClayPotatoMenu {
             Show-ClayPotatoBanner
             Write-Host "  ${cyn}:: CLAY POTATO LAB ::$rst   ${gry}Experimental texture-only clay + no grass/vegetation$rst"
             Write-Host "  ${slv}Target:$rst ${wht}$targetText$rst   ${slv}Active manifests:$rst ${yel}$activeCount$rst"
-            Write-Host "  ${slv}Bias:$rst ${wht}+$biasText$rst   ${slv}No Grass:$rst ${wht}$noGrassText$rst   ${gry}Local D3D11 proxy (not DXVK)$rst"
+            Write-Host "  ${slv}Bias:$rst ${wht}+$biasText$rst   ${slv}No Grass:$rst ${wht}$noGrassText$rst   ${gry}Local D3D9/D3D11 proxy (not DXVK)$rst"
             Write-Host "  ${gry}Read-only PE/config offset scan first. Preview, typed CLAY, per-game manifest, typed RESTORE.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = '1'; Label = 'Scan Games (Automatic)'; Color = $cyn; Desc = 'Read-only running + Steam scan with PE import offsets' },
             @{ Key = '2'; Label = 'Manual Target (.exe or folder)'; Color = $cyn; Desc = 'Type or drag a game exe/folder; full offset report' },
-            @{ Key = '3'; Label = "Texture Bias (+$biasText)"; Color = $cyn; Desc = '0.00 to +15.99 local D3D11 proxy sampler bias' },
-            @{ Key = '4'; Label = "No Grass / Vegetation ($noGrassText)"; Color = $cyn; Desc = 'Toggle plaintext Engine.ini [SystemSettings] block' },
+            @{ Key = '3'; Label = "Texture Bias (+$biasText)"; Color = $cyn; Desc = '0.00 to +15.99 local D3D9/D3D11 sampler bias' },
+            @{ Key = '4'; Label = "No Grass / Vegetation ($noGrassText)"; Color = $cyn; Desc = 'Plaintext Engine.ini block; falls back to clay-only if blocked' },
             @{ Key = '5'; Label = 'Preview Install (Selected Game)'; Color = $grn; Desc = 'Read-only: files, config edit, conflicts, blockers' },
             @{ Key = '6'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, typed OVERWRITE if needed, typed CLAY' },
             @{ Key = '7'; Label = 'Installed Manifests & Restore...'; Color = $yel; Desc = 'Preview and type RESTORE; manifest-only undo' },
@@ -2363,7 +2598,11 @@ function Show-ClayPotatoMenu {
             Clear-Host
             Show-ClayPotatoBanner
             if ($res.ok) {
-                Write-Host "  ${grn}[INSTALLED]$rst bias=+$($res.bias) noGrass=$($res.includeNoGrass) files=$($res.filesWritten) backups=$($res.backedUp)"
+                $ngResultNote = if ($res.noGrassSkipped) { ' (requested ON, skipped: clay-only)' } else { '' }
+                Write-Host "  ${grn}[INSTALLED]$rst bias=+$($res.bias) noGrass=$($res.includeNoGrass)$ngResultNote files=$($res.filesWritten) backups=$($res.backedUp)"
+                if ($res.noGrassSkipped) {
+                    Write-Host "  ${yel}[NO GRASS SKIPPED]$rst $(@($res.noGrassSkipReasons) -join ' ')"
+                }
                 Write-Host "  ${gry}Manifest: $($res.manifestPath)$rst"
                 Write-Host ''
                 $lines = @('Next steps:', '  Close the game if it was open, then restart it normally.', '  If the game uses anti-cheat or rejects the local DLL, restore this manifest.', '  Use [7] Installed Manifests & Restore to undo every recorded change.')

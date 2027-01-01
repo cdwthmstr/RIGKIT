@@ -46,6 +46,7 @@ namespace RigKit
         public string Error = "";
         public string[] ImportedDlls = new string[0];
         public string[] DetectedApis = new string[0];
+        public string[] D3D9Imports = new string[0];
         public string[] D3D11Imports = new string[0];
         public string[] DxgiImports = new string[0];
         public ClayPotatoImportEntry[] ImportEntries = new ClayPotatoImportEntry[0];
@@ -143,6 +144,7 @@ namespace RigKit
                 }
                 List<ClayPotatoSectionInfo> sections = new List<ClayPotatoSectionInfo>();
                 List<ClayPotatoImportEntry> entries = new List<ClayPotatoImportEntry>();
+                List<string> d3d9Imports = new List<string>();
                 List<string> d3d11Imports = new List<string>();
                 List<string> dxgiImports = new List<string>();
                 HashSet<string> apis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -322,7 +324,8 @@ namespace RigKit
                                             e.NameFileOffsetHex = Hex8(nameFile);
                                             entries.Add(e);
                                             if (entries.Count >= 1024) break;
-                                            if (lower == "d3d11.dll") d3d11Imports.Add(fn);
+                                            if (lower == "d3d9.dll") d3d9Imports.Add(fn);
+                                            else if (lower == "d3d11.dll") d3d11Imports.Add(fn);
                                             else if (lower == "dxgi.dll") dxgiImports.Add(fn);
                                         }
                                     }
@@ -350,6 +353,7 @@ namespace RigKit
                 for (int i = 0; i < apiOrder.Length; i++) if (apis.Contains(apiOrder[i])) apiList.Add(apiOrder[i]);
                 res.ImportedDlls = importedList.ToArray();
                 res.DetectedApis = apiList.ToArray();
+                res.D3D9Imports = d3d9Imports.ToArray();
                 res.D3D11Imports = d3d11Imports.ToArray();
                 res.DxgiImports = dxgiImports.ToArray();
                 res.ImportEntries = entries.ToArray();

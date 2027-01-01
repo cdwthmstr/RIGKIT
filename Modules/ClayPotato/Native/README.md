@@ -1,8 +1,10 @@
-# Clay Potato Lab native proxy
+# Clay Potato Lab native proxies
 
-This folder holds the source and the pinned x64 build of RIGKIT's experimental
-local `d3d11.dll` sampler-bias proxy. It is NOT official DXVK and is not made by
-the DXVK project.
+This folder holds the sources and pinned x64 builds of RIGKIT's experimental
+local `d3d9.dll` and `d3d11.dll` sampler-bias proxies. They are NOT official
+DXVK and are not made by the DXVK project.
+
+## D3D11 proxy (`d3d11.dll`)
 
 The proxy forwards `D3D11CreateDevice` and `D3D11CreateDeviceAndSwapChain` to
 the real Windows `System32\d3d11.dll`, then patches the created device's
@@ -11,24 +13,69 @@ the real Windows `System32\d3d11.dll`, then patches the created device's
 is adjusted and clamped to the native Direct3D 11 range `-16.0` to `+15.99`.
 Mip-less samplers and comparison samplers are skipped by default.
 
-RIGKIT deploys it only into a selected game folder after preview and typed
-`CLAY` confirmation, records every written file in a manifest under
-`Backups\ClayPotato\`, and restores those files with typed `RESTORE`.
+## D3D9 proxy (`d3d9.dll`)
 
-The pinned `x64\d3d11.dll` SHA256 is recorded in `Config\ClayPotato\claypotato.json`
-and checked before every install. Rebuilding with a different toolchain version can
-change the binary hash; update the `sha256` pin only after re-running the probe and
-reviewing the source.
+The proxy exports all 17 standard `System32\d3d9.dll` exports
+(`Direct3DCreate9`, `Direct3DCreate9Ex`, `Direct3DCreate9On12`,
+`Direct3DCreate9On12Ex`, the `D3DPERF_*` helpers, `DebugSetLevel`,
+`DebugSetMute`, `Direct3D9EnableMaximizedWindowedModeShim`,
+`Direct3DShaderValidatorCreate9`, `PSGPError`, and `PSGPSampleTexture`) and
+forwards them to the real Windows `System32\d3d9.dll`.
 
-Build the x64 DLL from this folder with Zig 0.17.x:
+When `Bias` is non-zero it patches `IDirect3D9` vtable index 16
+(`CreateDevice`) and `IDirect3D9Ex` vtable index 20 (`CreateDeviceEx`). The
+created `IDirect3DDevice9` vtable is patched at index 16 (`Reset`), 59
+(`CreateStateBlock`), 61 (`EndStateBlock`), 68 (`GetSamplerState`), and 69
+(`SetSamplerState`). `IDirect3DStateBlock9` is patched at index 3
+(`GetDevice`) and 5 (`Apply`) so applying a state block re-enforces the bias.
+Only `D3DSAMP_MIPMAPLODBIAS` on stages 0 through 15 is changed; the value is
+clamped to the native Direct3D 9 range `-16.0` to `+15.99`. `Mode=Add` is the
+default and adds the configured bias to the requested value; `Mode=Replace`
+overwrites it. A `Bias` of `0` leaves the device unpatched (passthrough).
+
+Both proxies read the shared sibling `claypotato.ini` section `ClayPotato`.
+The D3D9 proxy uses the `Bias`, `Mode`, and `Log` keys. The D3D11 proxy also
+uses `RequireMips` and `SkipComparison`.
+
+## Deployment and restore
+
+RIGKIT selects proxies per target from static PE imports. An x64 target with
+supported static `d3d9.dll` imports receives `d3d9.dll`; a target with
+supported static `d3d11.dll` imports receives `d3d11.dll`; a target with both
+receives both DLLs and one shared `claypotato.ini`. Targets with unsupported
+imports in one API still install the other API when it is supported, with a
+preview warning.
+
+RIGKIT deploys only into a selected game folder after preview and typed `CLAY`
+confirmation, records every written file in a manifest under
+`Backups\ClayPotato\`, and restores those files with typed `RESTORE`. Restore
+only allows `d3d9.dll`, `d3d11.dll`, `claypotato.ini`, and the recorded
+plaintext `Engine.ini` edit.
+
+The pinned SHA256 values of `x64\d3d11.dll` and `x64\d3d9.dll` are recorded in
+`Config\ClayPotato\claypotato.json` (`proxy.sha256` and `proxy9.sha256`) and
+checked before every install. Rebuilding with a different toolchain version
+can change a binary hash; update the matching `sha256` pin only after
+re-running its probe and reviewing the source.
+
+## Build and probe
+
+Build the x64 DLLs and probes from this folder with Zig 0.17.x:
 
 ```powershell
 python -m ziglang c++ -target x86_64-windows-gnu -O2 -shared -s -o x64\d3d11.dll d3d11_proxy.cpp -lkernel32
 python -m ziglang c++ -target x86_64-windows-gnu -O2 -o probe.exe probe.cpp -lkernel32
+python -m ziglang c++ -target x86_64-windows-gnu -O2 -shared -s -Wno-dll-attribute-on-redeclaration -o x64\d3d9.dll d3d9_proxy.cpp -lkernel32
+python -m ziglang c++ -target x86_64-windows-gnu -O2 -o probe9.exe probe9.cpp -luser32 -lkernel32
 ```
 
-Run `probe.exe` from a folder containing `d3d11.dll` and a test `claypotato.ini`
-to verify the hook with a WARP device before copying the DLL anywhere else.
+Run `probe.exe` from a folder containing `d3d11.dll` and a test
+`claypotato.ini` to verify the hook with a WARP device. Run `probe9.exe` from
+a folder containing `d3d9.dll` and a test `claypotato.ini` with `Bias=3.0` and
+`Mode=Add`; it checks the initial enforced bias, Add mode (`1.25 + 3 = 4.25`),
+that non-bias sampler state is untouched, that state block apply re-enforces
+the bias, and that Reset re-enforces the bias. Remove `.lib`, `.exp`, `.pdb`,
+and probe executables before committing.
 
 Experimental and educational only. Local proxy DLLs can conflict with overlays,
 anti-cheat, or online game policies. Use only on games you own and accept the
