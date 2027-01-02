@@ -1550,6 +1550,74 @@ function Test-ClayPotatoGameRunning {
     return $false
 }
 
+function Format-ClayPotatoLocalTimeText {
+    param([string]$Timestamp)
+    if ([string]::IsNullOrWhiteSpace($Timestamp)) { return '' }
+    try {
+        $dto = [System.DateTimeOffset]::Parse([string]$Timestamp, [System.Globalization.CultureInfo]::InvariantCulture)
+        return $dto.ToLocalTime().ToString('yyyy-MM-dd HH:mm')
+    } catch {
+        return [string]$Timestamp
+    }
+}
+
+function Get-ClayPotatoManifestLastEdit {
+    param($Manifest)
+    $result = [ordered]@{
+        kind = 'unknown'
+        at = ''
+        atDisplay = ''
+        summary = 'No edit record'
+        historyCount = 0
+    }
+    if (-not $Manifest) { return [pscustomobject]$result }
+    $history = @()
+    if ($Manifest.PSObject.Properties['biasHistory']) { $history = @($Manifest.biasHistory | Where-Object { $_ }) }
+    $result.historyCount = [int]$history.Count
+    $updatedAt = if ($Manifest.PSObject.Properties['updatedAt']) { [string]$Manifest.updatedAt } else { '' }
+    $installedAt = if ($Manifest.PSObject.Properties['installedAt']) { [string]$Manifest.installedAt } else { '' }
+    $uninstalledAt = if ($Manifest.PSObject.Properties['uninstalledAt']) { [string]$Manifest.uninstalledAt } else { '' }
+    if ($Manifest.PSObject.Properties['uninstalled'] -and [bool]$Manifest.uninstalled -and $uninstalledAt) {
+        $atDisplay = Format-ClayPotatoLocalTimeText -Timestamp $uninstalledAt
+        $result.kind = 'uninstall'
+        $result.at = $uninstalledAt
+        $result.atDisplay = $atDisplay
+        $result.summary = "Restored / uninstalled at $atDisplay"
+        return [pscustomobject]$result
+    }
+    if ($history.Count -gt 0) {
+        $last = $history[$history.Count - 1]
+        $from = if ($last.PSObject.Properties['from']) { [string]$last.from } else { '' }
+        $to = if ($last.PSObject.Properties['to']) { [string]$last.to } else { '' }
+        $at = if ($last.PSObject.Properties['at']) { [string]$last.at } else { '' }
+        if (-not $at) { $at = $updatedAt }
+        $atDisplay = Format-ClayPotatoLocalTimeText -Timestamp $at
+        $result.kind = 'bias'
+        $result.at = $at
+        $result.atDisplay = $atDisplay
+        $result.summary = "Bias +$from -> +$to"
+        if ($atDisplay) { $result.summary += " at $atDisplay" }
+        return [pscustomobject]$result
+    }
+    if ($updatedAt) {
+        $atDisplay = Format-ClayPotatoLocalTimeText -Timestamp $updatedAt
+        $result.kind = 'update'
+        $result.at = $updatedAt
+        $result.atDisplay = $atDisplay
+        $result.summary = "Updated at $atDisplay"
+        return [pscustomobject]$result
+    }
+    if ($installedAt) {
+        $atDisplay = Format-ClayPotatoLocalTimeText -Timestamp $installedAt
+        $result.kind = 'install'
+        $result.at = $installedAt
+        $result.atDisplay = $atDisplay
+        $result.summary = "Installed at $atDisplay"
+        return [pscustomobject]$result
+    }
+    return [pscustomobject]$result
+}
+
 function Get-ClayPotatoManifestList {
     param([switch]$IncludeUninstalled)
     $dir = $script:ClayPotatoBackupDir
@@ -1565,6 +1633,7 @@ function Get-ClayPotatoManifestList {
         $uninstalled = $false
         if ($m.PSObject.Properties['uninstalled']) { $uninstalled = [bool]$m.uninstalled }
         if (-not $IncludeUninstalled -and $uninstalled) { continue }
+        $lastEdit = Get-ClayPotatoManifestLastEdit -Manifest $m
         $out.Add([pscustomobject][ordered]@{
             manifestPath = $f.FullName
             manifest = $m
@@ -1577,6 +1646,11 @@ function Get-ClayPotatoManifestList {
             noGrassSkipped = [bool]($m.PSObject.Properties['noGrassSkipped'] -and $m.noGrassSkipped)
             installedAt = if ($m.PSObject.Properties['installedAt']) { [string]$m.installedAt } else { '' }
             updatedAt = if ($m.PSObject.Properties['updatedAt']) { [string]$m.updatedAt } else { '' }
+            uninstalledAt = if ($m.PSObject.Properties['uninstalledAt']) { [string]$m.uninstalledAt } else { '' }
+            lastEdit = [string]$lastEdit.summary
+            lastEditKind = [string]$lastEdit.kind
+            lastEditAt = [string]$lastEdit.atDisplay
+            biasHistoryCount = [int]$lastEdit.historyCount
             proxies = if ($m.PSObject.Properties['proxies']) { @($m.proxies | Where-Object { $_ -and $_.name } | ForEach-Object { [string]$_.name }) } else { @() }
             uninstalled = $uninstalled
         })
@@ -2354,6 +2428,8 @@ function Get-ClayPotatoRestorePreview {
     $lines.Add("Target: $($m.targetExe)")
     $ngPreviewText = if ($m.includeNoGrass) { 'ON' } elseif ($m.PSObject.Properties['requestedNoGrass'] -and [bool]$m.requestedNoGrass) { 'OFF (requested ON, skipped clay-only)' } else { 'OFF' }
     $lines.Add("Texture bias: +$([string]$m.bias) | No Grass: $ngPreviewText")
+    $previewLastEdit = Get-ClayPotatoManifestLastEdit -Manifest $m
+    $lines.Add("Last edit: $($previewLastEdit.summary)")
     if ($m.PSObject.Properties['proxies'] -and @($m.proxies).Count -gt 0) {
         $lines.Add("Proxies: $(@($m.proxies | ForEach-Object { "$($_.name) ($($_.api))" }) -join ', ')")
     }
@@ -2399,6 +2475,7 @@ function Invoke-ClayPotatoRestore {
         missing = 0
         blocked = 0
         failed = 0
+        uninstalledAt = ''
         results = @()
     }
     try {
@@ -2478,12 +2555,14 @@ function Invoke-ClayPotatoRestore {
         }
         $report.results = @($results.ToArray())
         if ($report.failed -eq 0 -and $report.blocked -eq 0) {
+            $uninstalledAt = (Get-Date).ToString('o')
             $m | Add-Member -NotePropertyName uninstalled -NotePropertyValue $true -Force
-            $m | Add-Member -NotePropertyName uninstalledAt -NotePropertyValue (Get-Date).ToString('o') -Force
+            $m | Add-Member -NotePropertyName uninstalledAt -NotePropertyValue $uninstalledAt -Force
             $m | Add-Member -NotePropertyName uninstallResults -NotePropertyValue @($results.ToArray()) -Force
             $utf8 = New-Object System.Text.UTF8Encoding($false)
             [System.IO.File]::WriteAllText($ManifestPath, ($m | ConvertTo-Json -Depth 8), $utf8)
             $report.ok = $true
+            $report.uninstalledAt = $uninstalledAt
             Write-ClayPotatoLog "Restored Clay Potato for $($m.gameName): removed=$($report.removed), restored=$($report.restored), missing=$($report.missing), manifest $ManifestPath"
         } else {
             $report.error = "Restore incomplete: blocked=$($report.blocked), failed=$($report.failed). Manifest was left active."
@@ -2629,6 +2708,9 @@ function Get-ClayPotatoBiasChangePreview {
         filesChecked = 0
         issues = @()
         proxies = @()
+        lastEdit = ''
+        lastEditAt = ''
+        biasHistoryCount = 0
         lines = @()
     }
     $lines = New-Object System.Collections.Generic.List[string]
@@ -2667,6 +2749,10 @@ function Get-ClayPotatoBiasChangePreview {
     $preview.targetDir = if ($m.PSObject.Properties['targetDir']) { [string]$m.targetDir } else { '' }
     $preview.oldBias = $oldBiasText
     $preview.newBias = $newBiasText
+    $lastEditInfo = Get-ClayPotatoManifestLastEdit -Manifest $m
+    $preview.lastEdit = [string]$lastEditInfo.summary
+    $preview.lastEditAt = [string]$lastEditInfo.atDisplay
+    $preview.biasHistoryCount = [int]$lastEditInfo.historyCount
     $proxyNames = @()
     if ($m.PSObject.Properties['proxies']) {
         $proxyNames = @($m.proxies | Where-Object { $_ } | ForEach-Object {
@@ -2680,6 +2766,7 @@ function Get-ClayPotatoBiasChangePreview {
     $lines.Add('RIGKIT Clay Potato Lab - Change Bias Preview (read-only)')
     $lines.Add("Game: $($preview.gameName)")
     $lines.Add("Target: $($preview.targetDir)")
+    $lines.Add("Last edit: $($preview.lastEdit)")
     if ($proxyNames.Count -gt 0) { $lines.Add("Proxies: $($proxyNames -join ', ')") }
     if ($m.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$m.dynamicD3D11OptInUsed) {
         $lines.Add('D3D11 detection: dynamic opt-in (experimental d3d11.dll proxy; heuristic only)')
@@ -3195,6 +3282,10 @@ function Format-ClayPotatoRestorePreviewCard {
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$m.targetDir) -ValueColor $p.Silver
     $ngText = if ($m.includeNoGrass) { 'ON' } elseif ($m.PSObject.Properties['requestedNoGrass'] -and [bool]$m.requestedNoGrass) { 'OFF (requested ON, skipped)' } else { 'OFF' }
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$([string]$m.bias)    No Grass: $ngText") -ValueColor $p.Cyan
+    $restoreLastEdit = Get-ClayPotatoManifestLastEdit -Manifest $m
+    if ($restoreLastEdit.summary) {
+        Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'Last edit' -Value ([string]$restoreLastEdit.summary) -ValueColor $p.Silver
+    }
     $proxyNames = @()
     if ($m.PSObject.Properties['proxies'] -and @($m.proxies).Count -gt 0) {
         $proxyNames = @($m.proxies | ForEach-Object { "$([string]$_.name) ($([string]$_.api))" })
@@ -3237,6 +3328,10 @@ function Format-ClayPotatoRestoreResultCard {
     if ($ok) {
         Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$Result.targetDir) -ValueColor $p.Silver
         Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Results' -Value "removed $($Result.removed), restored $($Result.restored), missing $($Result.missing)" -ValueColor $p.White
+        if ($Result.PSObject.Properties['uninstalledAt'] -and $Result.uninstalledAt) {
+            $restoredAt = Format-ClayPotatoLocalTimeText -Timestamp ([string]$Result.uninstalledAt)
+            Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Last edit' -Value "Restored / uninstalled at $restoredAt" -ValueColor $p.Cyan
+        }
         Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Manifest' -Value ("$($Result.manifestPath) [uninstalled]") -ValueColor $p.Silver
         Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'All recorded changes were undone. Other DLLs, mods, or files were left alone.'
     } else {
@@ -3272,6 +3367,9 @@ function Format-ClayPotatoBiasChangePreviewCard {
         Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Proxies' -Value (@($Preview.proxies) -join ', ') -ValueColor $p.White
     }
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$($Preview.oldBias) -> +$($Preview.newBias)") -ValueColor $p.Cyan
+    if ($Preview.PSObject.Properties['lastEdit'] -and $Preview.lastEdit) {
+        Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'Last edit' -Value ([string]$Preview.lastEdit) -ValueColor $p.Silver
+    }
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'File' -Value 'claypotato.ini only (proxy DLLs and Engine.ini stay untouched)' -ValueColor $p.White
     if ($integrityOk) {
         Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Integrity' -Value "[OK] $($Preview.filesChecked) installed file(s) match manifest hashes" -ValueColor $p.Green
@@ -3308,6 +3406,10 @@ function Format-ClayPotatoBiasChangeResultCard {
         return @($lines.ToArray())
     }
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$($Result.oldBias) -> +$($Result.newBias)") -ValueColor $p.Cyan
+    if ($Result.PSObject.Properties['updatedAt'] -and $Result.updatedAt) {
+        $biasEditAt = Format-ClayPotatoLocalTimeText -Timestamp ([string]$Result.updatedAt)
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Last edit' -Value "Bias +$($Result.oldBias) -> +$($Result.newBias) at $biasEditAt" -ValueColor $p.Cyan
+    }
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Scope' -Value 'claypotato.ini only; proxy DLLs and Engine.ini untouched' -ValueColor $p.White
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'History' -Value "$($Result.biasHistoryCount) change(s) recorded in manifest" -ValueColor $p.Silver
     Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Manifest' -Value ([string]$Result.manifestPath) -ValueColor $p.Silver
@@ -3436,7 +3538,7 @@ function Show-ClayPotatoChangeBiasMenu {
         $m = $shown[$i]
         $proxyTxt = if (@($m.proxies).Count -gt 0) { @($m.proxies) -join ', ' } else { 'proxy' }
         $ngMenuLabel = if ($m.noGrass) { 'ON' } elseif ($m.noGrassSkipped) { 'SKIPPED' } else { 'OFF' }
-        $desc = Get-ClayPotatoShortText -Text "bias +$($m.bias) | $proxyTxt | NoGrass=$ngMenuLabel" -MaxLength 78
+        $desc = Get-ClayPotatoShortText -Text "bias +$($m.bias) | last: $($m.lastEdit) | $proxyTxt | NoGrass=$ngMenuLabel" -MaxLength 78
         $items += @{ Key = [string]($i + 1); Label = "Change Bias: $($m.gameName)"; Color = $yel; Desc = $desc }
     }
     $items += @{ Key = 'B'; Label = 'Cancel'; Color = $gry; Desc = 'Return without changing bias' }
@@ -3533,7 +3635,7 @@ function Show-ClayPotatoRestoreMenu {
     for ($i = 0; $i -lt $shown.Count; $i++) {
         $m = $shown[$i]
         $ngMenuLabel = if ($m.noGrass) { 'ON' } elseif ($m.noGrassSkipped) { 'SKIPPED' } else { 'OFF' }
-        $desc = Get-ClayPotatoShortText -Text "$($m.gameName) | bias +$($m.bias) | NoGrass=$ngMenuLabel" -MaxLength 62
+        $desc = Get-ClayPotatoShortText -Text "bias +$($m.bias) | last: $($m.lastEdit) | NoGrass=$ngMenuLabel" -MaxLength 78
         $items += @{ Key = [string]($i + 1); Label = "Restore: $($m.gameName)"; Color = $yel; Desc = $desc }
     }
     $items += @{ Key = 'B'; Label = 'Cancel'; Color = $gry; Desc = 'Return without restoring' }
