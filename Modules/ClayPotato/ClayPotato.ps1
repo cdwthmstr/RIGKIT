@@ -802,19 +802,14 @@ function Get-ClayPotatoFeatureReport {
     }
 
     $noGrassBlockers = New-Object System.Collections.Generic.List[string]
+    $noGrassWarnings = New-Object System.Collections.Generic.List[string]
     $discovery = $Candidate.configDiscovery
     $encrypted = @($discovery.encrypted)
     $encryptedEngine = @($encrypted | Where-Object { $_.fileName -ieq 'Engine.ini.Encrypt' })
     $plainEngine = @($discovery.candidates | Where-Object { $_.fileName -ieq 'Engine.ini' -and $_.plainText })
     $selectedConfig = $null
     $noGrassStatus = 'unavailable'
-    if ($encryptedEngine.Count -gt 0) {
-        $noGrassStatus = 'blocked'
-        $noGrassBlockers.Add('Encrypted UE4 Engine.ini.Encrypt config detected. RIGKIT does not decrypt, edit, or bypass encrypted game configs.')
-    } elseif ($plainEngine.Count -eq 0) {
-        $noGrassStatus = 'unavailable'
-        $noGrassBlockers.Add('No plaintext UE4 Engine.ini config was found near the game or in LocalAppData.')
-    } else {
+    if ($plainEngine.Count -gt 0) {
         $selectedConfig = $plainEngine[0]
         if ($selectedConfig.encryptedSibling) {
             $noGrassStatus = 'blocked'
@@ -826,6 +821,21 @@ function Get-ClayPotatoFeatureReport {
             $noGrassStatus = 'blocked'
             $noGrassBlockers.Add('A RIGKIT no-grass block already exists in the selected Engine.ini without an active manifest.')
         }
+        if ($noGrassStatus -eq 'available') {
+            $otherEncrypted = @($encryptedEngine | Where-Object { ([string]$_.directory) -ine ([string]$selectedConfig.directory) })
+            if ($otherEncrypted.Count -gt 0) {
+                $noGrassWarnings.Add("Encrypted Engine.ini.Encrypt also detected outside the selected config folder ($($otherEncrypted[0].path)). RIGKIT will not read, decrypt, or edit encrypted configs; No Grass only edits the selected plaintext Engine.ini.")
+            }
+            if ($plainEngine.Count -gt 1) {
+                $noGrassWarnings.Add("Multiple plaintext Engine.ini files were found; selected $($selectedConfig.path).")
+            }
+        }
+    } elseif ($encryptedEngine.Count -gt 0) {
+        $noGrassStatus = 'blocked'
+        $noGrassBlockers.Add('Encrypted UE4 Engine.ini.Encrypt config detected. RIGKIT does not decrypt, edit, or bypass encrypted game configs.')
+    } else {
+        $noGrassStatus = 'unavailable'
+        $noGrassBlockers.Add('No plaintext UE4 Engine.ini config was found near the game or in LocalAppData.')
     }
     if ($selectedConfig -and -not (Test-ClayPotatoSafeGameDir -Directory ([string]$selectedConfig.directory))) {
         $noGrassStatus = 'blocked'
@@ -843,6 +853,7 @@ function Get-ClayPotatoFeatureReport {
         status = $noGrassStatus
         available = [bool]($noGrassStatus -eq 'available')
         blockers = @($noGrassBlockers.ToArray())
+        warnings = @($noGrassWarnings.ToArray())
         selectedConfig = $selectedConfig
         configCandidates = @($discovery.candidates)
         encryptedConfigs = @($encrypted)
@@ -1292,6 +1303,9 @@ function Format-ClayPotatoGameScanReport {
             } else {
                 $lines.Add('    [SystemSettings] not present yet; install would append it to the plaintext config')
             }
+            $ngWarnings = @()
+            if ($ng.PSObject.Properties['warnings']) { $ngWarnings = @($ng.warnings | Where-Object { $_ }) }
+            foreach ($w in @($ngWarnings | Select-Object -First 2)) { $lines.Add("    Note: $w") }
         } else {
             foreach ($b in @($ng.blockers | Select-Object -First 2)) { $lines.Add("    Reason: $b") }
             if (@($ng.encryptedConfigs).Count -gt 0) {
@@ -1870,7 +1884,12 @@ function New-ClayPotatoInstallPlan {
         $warnings.Add('Existing wrapper file(s) will be backed up and replaced only after explicit OVERWRITE approval. Restore brings the backed-up files back.')
     }
     $warnings.Add('Files are written only inside the selected game folder and, when No Grass is included, the selected plaintext Engine.ini. RIGKIT never writes to System32 or SysWOW64.')
-    if ($ng.encryptedEngineDetected -and (-not $IncludeNoGrass -or $noGrassSkipped)) {
+    if ($ng.PSObject.Properties['warnings']) {
+        foreach ($ngw in @($ng.warnings | Where-Object { $_ })) {
+            if ([string]$ngw -and -not ($warnings -contains [string]$ngw)) { $warnings.Add([string]$ngw) }
+        }
+    }
+    if ($ng.encryptedEngineDetected -and -not $ng.available -and (-not $IncludeNoGrass -or $noGrassSkipped)) {
         $warnings.Add('Encrypted UE4 config (.ini.Encrypt) detected. No Grass stays blocked for encrypted profiles; RIGKIT never decrypts or bypasses them.')
     }
     foreach ($cw in @($clay.warnings | Where-Object { $_ })) { $warnings.Add([string]$cw) }

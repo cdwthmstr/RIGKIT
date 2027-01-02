@@ -19,6 +19,10 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 
 - Clay Potato Lab, README, and CLI help document bias presets, the hash-checked Change Bias flow, the explicit update check, dynamic D3D11 hint evidence and opt-in requirements, manifest fields, interactive summary cards, the experimental tested games list, and anti-cheat/online policy caveats.
 
+### Fixed
+
+- Clay Potato No Grass discovery now selects a valid plaintext `Engine.ini` even when an unrelated `Engine.ini.Encrypt` profile exists elsewhere (such as FL84 Reborn's launcher profile), showing an informational warning while keeping encrypted files untouched; games with no plaintext `Engine.ini` or with an encrypted sibling beside the plaintext config remain blocked or unavailable with clay-only fallback.
+
 ## [4.1.0] - 2027-01-02
 
 ### Added

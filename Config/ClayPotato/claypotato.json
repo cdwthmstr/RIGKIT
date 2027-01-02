@@ -129,8 +129,8 @@
         "d3d11.dll"
       ],
       "biasTested": "Tested at +1.00, +3.00, +6.00, +15.99",
-      "noGrass": "Clay-only fallback (Engine.ini.Encrypt detected; never decrypted)",
-      "notes": "Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. Encrypted Engine.ini stays untouched, so no-grass is skipped."
+      "noGrass": "Plaintext Engine.ini available; separate Engine.ini.Encrypt left untouched",
+      "notes": "Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. No Grass edits only the separate plaintext Engine.ini and leaves Engine.ini.Encrypt untouched. Restore an older clay-only manifest before reinstalling if you want No Grass."
     }
   ],
   "noGrass": {
