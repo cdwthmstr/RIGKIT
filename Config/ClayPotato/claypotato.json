@@ -131,6 +131,26 @@
       "biasTested": "Tested at +1.00, +3.00, +6.00, +15.99",
       "noGrass": "Plaintext Engine.ini available; separate Engine.ini.Encrypt left untouched",
       "notes": "Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. No Grass edits only the separate plaintext Engine.ini and leaves Engine.ini.Encrypt untouched. Restore an older clay-only manifest before reinstalling if you want No Grass."
+    },
+    {
+      "name": "ROS Legacy",
+      "status": "Blocked",
+      "executable": "ros64.exe",
+      "api": "DX9 static imports (blocked by game policy)",
+      "proxies": [
+        "d3d9.dll"
+      ],
+      "biasTested": "Not allowed during gameplay (game notice rejects graphics proxy DLLs)",
+      "noGrass": "Unavailable (no plaintext UE4 Engine.ini found)",
+      "notes": "Mirae Labs Launcher / ROS Legacy shows a graphics proxy notice and refuses gameplay when a graphics proxy DLL is attached. RIGKIT marks this target blocked and does not bypass the notice."
+    }
+  ],
+  "incompatibleGames": [
+    {
+      "name": "ROS Legacy",
+      "executable": "ros64.exe",
+      "pathContains": "ROS Legacy",
+      "reason": "ROS Legacy (Mirae Labs Launcher) shows a graphics proxy notice and refuses gameplay when a graphics proxy DLL is attached. Graphics debugging, frame capture, shader override, render override, and graphics proxy tools are not allowed during gameplay. RIGKIT does not bypass this policy."
     }
   ],
   "noGrass": {

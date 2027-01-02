@@ -647,10 +647,14 @@ function Get-ClayPotatoFeatureReport {
     $requiredApis = @()
     if ($dx9Supported) { $requiredApis += 'DX9' }
     if ($dx11EffectiveSupported) { $requiredApis += 'DX11' }
+    $incompatibleGame = Get-ClayPotatoIncompatibleGame -Candidate $Candidate -Config $Config
     $clayBlockers = New-Object System.Collections.Generic.List[string]
     $clayWarnings = New-Object System.Collections.Generic.List[string]
     if ([string]$Candidate.architecture -ne 'x64') {
         $clayBlockers.Add("Proxy supports x64 executables only; detected architecture is '$($Candidate.architecture)'.")
+    }
+    if ($incompatibleGame) {
+        $clayBlockers.Add("Known incompatibility ($($incompatibleGame.name)): $($incompatibleGame.reason)")
     }
     if ($dynamicOptInUsed) {
         $clayWarnings.Add('Dynamic D3D11 load hint selected by explicit opt-in (d3d11.dll + D3D11CreateDevice strings with LoadLibrary/GetProcAddress imports). This is heuristic only: runtime loading may still fail, and the unsigned local d3d11.dll proxy may be rejected by anti-cheat or online game policies.')
@@ -798,6 +802,9 @@ function Get-ClayPotatoFeatureReport {
             scanTruncated = [bool]$dynamicTruncated
             note = 'Heuristic only: d3d11.dll and D3D11CreateDevice strings plus LoadLibrary/GetProcAddress imports. Explicit opt-in is required; dynamic loading may still fail and unsigned proxies may be rejected by anti-cheat or online policies.'
         }
+        incompatible = [bool]($null -ne $incompatibleGame)
+        incompatibleName = if ($incompatibleGame) { [string]$incompatibleGame.name } else { '' }
+        incompatibleReason = if ($incompatibleGame) { [string]$incompatibleGame.reason } else { '' }
         note = 'Static DX9/DX11 import detection plus opt-in dynamic D3D11 load hints. No live game memory is read or patched; sampler bias is applied inside the local proxy DLL(s).'
     }
 
@@ -1428,10 +1435,98 @@ function Get-ClayPotatoDefaultTestedGames {
             api = 'DX9 + DX11 static imports'
             proxies = @('d3d9.dll', 'd3d11.dll')
             biasTested = 'Tested at +1.00, +3.00, +6.00, +15.99'
-            noGrass = 'Clay-only fallback (Engine.ini.Encrypt detected; never decrypted)'
-            notes = 'Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. Encrypted Engine.ini stays untouched, so no-grass is skipped.'
+            noGrass = 'Plaintext Engine.ini available; separate Engine.ini.Encrypt left untouched'
+            notes = 'Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. No Grass edits only the separate plaintext Engine.ini and leaves Engine.ini.Encrypt untouched. Restore an older clay-only manifest before reinstalling if you want No Grass.'
+        },
+        [pscustomobject][ordered]@{
+            name = 'ROS Legacy'
+            status = 'Blocked'
+            executable = 'ros64.exe'
+            api = 'DX9 static imports (blocked by game policy)'
+            proxies = @('d3d9.dll')
+            biasTested = 'Not allowed during gameplay (game notice rejects graphics proxy DLLs)'
+            noGrass = 'Unavailable (no plaintext UE4 Engine.ini found)'
+            notes = 'Mirae Labs Launcher / ROS Legacy shows a graphics proxy notice and refuses gameplay when a graphics proxy DLL is attached. RIGKIT marks this target blocked and does not bypass the notice.'
         }
     )
+}
+
+function Get-ClayPotatoDefaultIncompatibleGames {
+    return @(
+        [pscustomobject][ordered]@{
+            name = 'ROS Legacy'
+            executable = 'ros64.exe'
+            pathContains = @('ROS Legacy')
+            reason = 'ROS Legacy (Mirae Labs Launcher) shows a graphics proxy notice and refuses gameplay when a graphics proxy DLL is attached. Graphics debugging, frame capture, shader override, render override, and graphics proxy tools are not allowed during gameplay. RIGKIT does not bypass this policy.'
+        }
+    )
+}
+
+function Get-ClayPotatoIncompatibleGames {
+    param($Config = $null)
+    if (-not $Config) { try { $Config = Get-ClayPotatoConfig } catch { $Config = $null } }
+    $raw = @()
+    if ($Config -and $Config.PSObject.Properties['incompatibleGames']) {
+        $raw = @($Config.incompatibleGames | Where-Object { $_ })
+    }
+    if ($raw.Count -eq 0) { $raw = @(Get-ClayPotatoDefaultIncompatibleGames) }
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($g in $raw) {
+        if (-not $g) { continue }
+        $name = if ($g.PSObject.Properties['name'] -and $g.name) { ([string]$g.name).Trim() } else { '' }
+        $executable = if ($g.PSObject.Properties['executable'] -and $g.executable) { ([string]$g.executable).Trim() } else { '' }
+        $reason = if ($g.PSObject.Properties['reason'] -and $g.reason) { ([string]$g.reason).Trim() } else { '' }
+        $pathContains = @()
+        if ($g.PSObject.Properties['pathContains'] -and $g.pathContains) {
+            $rawPaths = if ($g.pathContains -is [string]) { @($g.pathContains) } else { @($g.pathContains) }
+            $pathContains = @($rawPaths | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+        }
+        if (-not $name) { $name = if ($executable) { $executable } else { 'Incompatible target' } }
+        if (-not $reason) { $reason = 'This target is marked incompatible with local graphics proxy DLLs.' }
+        $out.Add([pscustomobject][ordered]@{
+            name = $name
+            executable = $executable
+            pathContains = @($pathContains)
+            reason = $reason
+        })
+    }
+    if ($out.Count -eq 0) {
+        foreach ($g in @(Get-ClayPotatoDefaultIncompatibleGames)) {
+            $out.Add([pscustomobject][ordered]@{
+                name = [string]$g.name
+                executable = [string]$g.executable
+                pathContains = @($g.pathContains)
+                reason = [string]$g.reason
+            })
+        }
+    }
+    return @($out.ToArray())
+}
+
+function Get-ClayPotatoIncompatibleGame {
+    param($Candidate, $Config = $null)
+    if (-not $Candidate) { return $null }
+    $exeName = if ($Candidate.PSObject.Properties['exeName'] -and $Candidate.exeName) {
+        [string]$Candidate.exeName
+    } elseif ($Candidate.PSObject.Properties['exePath']) {
+        [System.IO.Path]::GetFileName([string]$Candidate.exePath)
+    } else { '' }
+    $pathText = if ($Candidate.PSObject.Properties['exePath']) { [string]$Candidate.exePath } else { '' }
+    foreach ($g in @(Get-ClayPotatoIncompatibleGames -Config $Config)) {
+        if (-not $g) { continue }
+        if ([string]::IsNullOrWhiteSpace($g.executable) -and @($g.pathContains).Count -eq 0) { continue }
+        $exeMatch = (-not $g.executable) -or ($exeName -ieq [string]$g.executable)
+        if (-not $exeMatch) { continue }
+        $pathMatch = $true
+        if (@($g.pathContains).Count -gt 0) {
+            $pathMatch = $false
+            foreach ($needle in @($g.pathContains)) {
+                if ($needle -and $pathText.IndexOf([string]$needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $pathMatch = $true; break }
+            }
+        }
+        if ($pathMatch) { return $g }
+    }
+    return $null
 }
 
 function Get-ClayPotatoTestedGames {
@@ -3700,7 +3795,11 @@ function Show-ClayPotatoMenu {
         $noGrassText = if ($script:ClayPotatoIncludeNoGrass) { 'ON' } else { 'OFF' }
         $testedText = 'none'
         try {
-            $testedText = @(Get-ClayPotatoTestedGames | ForEach-Object { [string]$_.name }) -join ', '
+            $testedAll = @(Get-ClayPotatoTestedGames)
+            $testedNames = @($testedAll | Where-Object { $_.status -ieq 'Tested' } | ForEach-Object { [string]$_.name })
+            $otherCount = $testedAll.Count - $testedNames.Count
+            if ($otherCount -gt 0) { $testedNames += "$otherCount blocked" }
+            $testedText = $testedNames -join ', '
             if (-not $testedText) { $testedText = 'none' }
             $testedText = Get-ClayPotatoShortText -Text $testedText -MaxLength 58
         } catch { }
@@ -3722,7 +3821,7 @@ function Show-ClayPotatoMenu {
             @{ Key = '6'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, typed OVERWRITE if needed, typed CLAY' },
             @{ Key = '7'; Label = 'Change Bias (Installed...)'; Color = $yel; Desc = 'Hash-check manifest, rewrite claypotato.ini only, typed BIAS' },
             @{ Key = '8'; Label = 'Installed Manifests & Restore...'; Color = $yel; Desc = 'Preview and type RESTORE; manifest-only undo' },
-            @{ Key = 'T'; Label = 'Tested Games (Experimental)'; Color = $cyn; Desc = 'Paladins, FL84 Reborn, and other user-tested setups' },
+            @{ Key = 'T'; Label = 'Tested Games (Experimental)'; Color = $cyn; Desc = 'User-tested setups and blocked-target notes' },
             @{ Key = '9'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'Educational scope, no anti-cheat bypass, limits' },
             @{ Key = 'L'; Label = 'View Clay Potato Log'; Color = $gry; Desc = 'Last 30 lines from Logs\\claypotato.log' },
             @{ Key = 'B'; Label = 'Back to GPU Tweaks'; Color = $gry; Desc = 'Return to the GPU Tweaks hub' }
