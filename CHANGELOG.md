@@ -4,6 +4,16 @@ All notable changes to RIGKIT are documented here. The format follows Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Clay Potato bias presets (`Config/ClayPotato/claypotato.json` `biasPresets`, `Get-ClayPotatoBiasPresets`): numbered presets with base values and descriptions (`Off +0.00`, `Subtle +1.00`, `Light +3.00`, `Medium +6.00`, `Strong +10.00`, `Max +15.99`) plus the existing custom decimal entry from `0.00` to `+15.99` in the Texture Bias menu and Change Bias flow.
+- Clay Potato safe Change Bias flow (`Get-ClayPotatoManifestIntegrity`, `Get-ClayPotatoBiasChangePreview`, `Invoke-ClayPotatoBiasChange`, menu option `[7]`): lists active manifests with game name, current bias, and proxies; verifies every installed file hash from the manifest; previews old bias to new bias; requires typed `BIAS`; rewrites only `claypotato.ini`; refreshes manifest `bias`, `installedSha256`, `updatedAt`, and `biasHistory`; blocks missing or tampered files; and keeps existing restore flows working. A full game restart is required to load the new bias.
+- Read-only Check for Updates (`Core/Updates.ps1`, main hub `[U]`, System Health & Tools `[U]`, CLI `-CheckUpdate` and `-CheckUpdate -Json`): makes one public GitHub latest release request on demand, compares versions, shows current vs latest with release and asset links, and handles offline, rate-limited, and missing-release responses gracefully. No telemetry, background polling, auto-download, or auto-install.
+
+### Changed
+
+- Clay Potato Lab, README, and CLI help document bias presets, the hash-checked Change Bias flow, and the explicit update check.
+
 ## [4.1.0] - 2027-01-02
 
 ### Added

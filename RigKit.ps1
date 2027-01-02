@@ -6,13 +6,14 @@ param(
     [switch]$History,  # Print last 20 activity log lines and exit
     [switch]$Detect,   # Print hardware detection + capability map and exit
     [switch]$GameScan, # Print read-only Clay Potato game scan and exit
+    [switch]$CheckUpdate, # Read-only GitHub latest release check and exit
     [Parameter(Position=0)][string]$ScanPath = '', # Optional path for -GameScan
-    [switch]$Json,     # With -Detect or -GameScan: emit machine-readable JSON
+    [switch]$Json,     # With -Detect, -GameScan, or -CheckUpdate: emit machine-readable JSON
     [switch]$Help      # Show CLI usage
 )
 
 $ToolkitRoot = $PSScriptRoot
-foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\Debloat\Debloat.ps1', 'Modules\ClayPotato\ClayPotato.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
+foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Core\Updates.ps1', 'Modules\NetworkHealth.ps1', 'Modules\NetworkTools.ps1', 'Modules\RepairRunner.ps1', 'Modules\DiskAndSystem.ps1', 'Modules\GpuDiag.ps1', 'Modules\SystemHealth.ps1', 'Modules\PrivacyToggles.ps1', 'Modules\ExtraTools.ps1', 'Modules\Debloat\Debloat.ps1', 'Modules\ClayPotato\ClayPotato.ps1', 'Modules\LowSpec\Actions\Power.ps1', 'Modules\LowSpec\Actions\Gaming.ps1', 'Modules\LowSpec\Actions\Visuals.ps1', 'Modules\LowSpec\Actions\Background.ps1', 'Modules\LowSpec\Actions\Storage.ps1', 'Modules\LowSpec\LowSpec.ps1', 'Modules\LowSpec\GpuTweaks.ps1')) {
     $modPath = Join-Path $ToolkitRoot $mod
     if (Test-Path -LiteralPath $modPath) { . $modPath }
 }
@@ -24,7 +25,7 @@ foreach ($mod in @('Core\Detect.ps1', 'Core\Privacy.ps1', 'Modules\NetworkHealth
 #   providers : AMD UMD tweaks today; NVIDIA / Intel / generic read-only paths
 # ==============================================================================
 
-$script:CliMode = [bool]($Health -or $NetTest -or $Export -or $History -or $Detect -or $GameScan -or $Help)
+$script:CliMode = [bool]($Health -or $NetTest -or $Export -or $History -or $Detect -or $GameScan -or $CheckUpdate -or $Help)
 
 # Self-elevate to Administrator (CLI flags never elevate)
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -2487,6 +2488,7 @@ function Show-ToolkitModulesMenu {
             @{ Key = 'D'; Label = 'Disk Health (85% Warn)';            Color = $grn; Desc = '[SAFE] Drive usage thresholds' },
             @{ Key = 'Y'; Label = 'Privacy Quick Toggles';             Color = $pur; Desc = '[LOW RISK] Auto-backup + undo' },
             @{ Key = 'X'; Label = 'Export Redacted Report';            Color = $pur; Desc = '[SAFE] Save masked report to Logs/' },
+            @{ Key = 'U'; Label = 'Check for Updates (Read-only)';      Color = $cyn; Desc = '[SAFE] Compare local version with GitHub latest release' },
             @{ Key = '9'; Label = 'More Tools (Battery, Updates...)';   Color = $cyn; Desc = 'Battery report, Windows Update, startup, UI options' },
             @{ Key = 'Q'; Label = 'Quit to Desktop'; Color = $red; Desc = 'Close RIGKIT (Alt+F4 works too)' },
             @{ Key = 'L'; Label = 'Back to Hub';   Color = $gry; Desc = 'Return to main menu' }
@@ -2507,6 +2509,7 @@ function Show-ToolkitModulesMenu {
             'D' { $script:LastToolkitOutput = Show-DiskHealthSummary }
             'Y' { $script:LastToolkitOutput = Show-PrivacyToggleMenu }
             'X' { $script:LastToolkitOutput = Export-RedactedToolkitBundle -LastOutput $script:LastToolkitOutput }
+            'U' { $script:LastToolkitOutput = Show-RigKitUpdateCheck -PromptOpen }
             '9' { Show-MoreToolsMenu }
         }
         if ($script:FinishSoundEnabled -and $opt -notin @('BACK', 'L', 'Q', '9')) { Invoke-FinishSound }
@@ -2543,6 +2546,7 @@ while ($true) {
         @{ Key = '5'; Label = 'NETWORK & PING CENTER';   Color = $pur; Desc = '1-Click Commands, DNS Switch & Cheatsheet' },
         @{ Key = '6'; Label = 'SYSTEM HEALTH & TOOLS';   Color = $cyn; Desc = 'v4 Modules: Health, Security, Privacy, Repair' },
         @{ Key = '7'; Label = 'DEBLOAT & APPS';          Color = $red; Desc = 'Native Appx allowlist remover, Safe profile, preview first' },
+        @{ Key = 'U'; Label = 'CHECK FOR UPDATES';       Color = $cyn; Desc = 'Read-only GitHub latest release check (no auto-download)' },
         @{ Key = 'Q'; Label = 'Quit Toolkit';            Color = $red; Desc = 'Close RIGKIT (Alt+F4 also works)' },
         @{ Key = '0'; Label = 'Exit Toolkit';            Color = $gry; Desc = 'Close RIGKIT' }
     )
@@ -2559,6 +2563,7 @@ while ($true) {
         '5' { Show-NetworkMenu }
         '6' { Show-ToolkitModulesMenu }
         '7' { Show-DebloatMenu }
+        'U' { Show-RigKitUpdateCheck -PromptOpen | Out-Null; Read-Host "  Press Enter to return" }
     }
 }
 }
@@ -2578,7 +2583,8 @@ if ($script:CliMode) {
             Write-Output '    -Help     Show this help'
             Write-Output '    -Detect   Hardware detection + capability map (any vendor)'
             Write-Output '    -GameScan [path]  Read-only Clay Potato game scan (optional .exe or folder)'
-            Write-Output '    -Json     With -Detect or -GameScan: machine-readable JSON output'
+            Write-Output '    -CheckUpdate  Read-only GitHub latest release check (no download or install)'
+            Write-Output '    -Json     With -Detect, -GameScan, or -CheckUpdate: machine-readable JSON output'
             Write-Output '    -Health   Full health check (all modules)'
             Write-Output '    -NetTest  Network PASS/FAIL card'
             Write-Output '    -Export   Save masked health report to Logs\'
@@ -2587,8 +2593,18 @@ if ($script:CliMode) {
             Write-Output '  Flags can be combined: -Health -Export saves the full report.'
             Write-Output '  -Detect -Json prints the hardware JSON used by GUI / web front-ends.'
             Write-Output '  -GameScan [path] -Json prints read-only PE offsets and feature availability for Clay Potato Lab.'
+            Write-Output '  -CheckUpdate queries the public GitHub latest release once; it never downloads or installs anything.'
             Write-Output ''
             Write-Output '  RIGKIT v4.1.0 - Created by Master J.'
+            exit 0
+        }
+        if ($CheckUpdate) {
+            $upd = Get-RigKitUpdateCheck
+            if ($Json) {
+                Write-Output ($upd | ConvertTo-Json -Depth 6)
+            } else {
+                Write-Output (Format-RigKitUpdateCheck -Result $upd)
+            }
             exit 0
         }
         if ($GameScan) {

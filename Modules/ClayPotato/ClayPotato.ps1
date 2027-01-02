@@ -1259,12 +1259,16 @@ function ConvertTo-ClayPotatoBiasValue {
     $parsed = [decimal]0
     $styles = [System.Globalization.NumberStyles]::AllowLeadingSign -bor [System.Globalization.NumberStyles]::AllowDecimalPoint
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $minLabel = $min.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+    $maxLabel = $max.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
     if (-not [decimal]::TryParse($text, $styles, $inv, [ref]$parsed)) {
-        throw "Texture bias must be a number from $min to $max."
+        throw "Texture bias must be a number from $minLabel to $maxLabel."
     }
     $rounded = [decimal]::Round($parsed, 2)
     if ($rounded -lt $min -or $rounded -gt $max) {
-        throw "Texture bias must be from $min to $max (local proxy range; official DXVK clamps at +1.0)."
+        $minText = $min.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+        $maxText = $max.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+        throw "Texture bias must be from $minText to $maxText (local proxy range; official DXVK clamps at +1.0)."
     }
     return $rounded
 }
@@ -1272,6 +1276,54 @@ function ConvertTo-ClayPotatoBiasValue {
 function Format-ClayPotatoBiasValue {
     param([decimal]$Value)
     return $Value.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-ClayPotatoDefaultBiasPresets {
+    return @(
+        [pscustomobject]@{ name = 'Off';     value = 0.0;   description = 'Passthrough: proxy loads but the mip-bias vtable is not patched.' },
+        [pscustomobject]@{ name = 'Subtle';  value = 1.0;   description = 'Official DXVK ceiling; very slight mip softening.' },
+        [pscustomobject]@{ name = 'Light';   value = 3.0;   description = 'Gentle clay look; most texture detail stays readable.' },
+        [pscustomobject]@{ name = 'Medium';  value = 6.0;   description = 'Noticeable soft clay; distant textures get blurrier.' },
+        [pscustomobject]@{ name = 'Strong';  value = 10.0;  description = 'Heavy clay effect; strong low-resolution mip sampling.' },
+        [pscustomobject]@{ name = 'Max';     value = 15.99; description = 'Maximum local proxy bias; native Direct3D upper clamp.' }
+    )
+}
+
+function Get-ClayPotatoBiasPresets {
+    $cfg = Get-ClayPotatoConfig
+    $min = [decimal]$cfg.proxy.biasMin
+    $max = [decimal]$cfg.proxy.biasMax
+    $raw = @()
+    if ($cfg.PSObject.Properties['biasPresets']) { $raw = @($cfg.biasPresets | Where-Object { $_ }) }
+    if ($raw.Count -eq 0) { $raw = @(Get-ClayPotatoDefaultBiasPresets) }
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $raw) {
+        if (-not $p -or -not $p.PSObject.Properties['name']) { continue }
+        $name = ([string]$p.name).Trim()
+        if (-not $name) { continue }
+        $rawValue = if ($p.PSObject.Properties['value']) { $p.value } else { $null }
+        try { $val = ConvertTo-ClayPotatoBiasValue -Value $rawValue } catch { continue }
+        if ($val -lt $min -or $val -gt $max) { continue }
+        $desc = if ($p.PSObject.Properties['description']) { ([string]$p.description).Trim() } else { '' }
+        $out.Add([pscustomobject][ordered]@{
+            name = $name
+            value = $val
+            valueText = Format-ClayPotatoBiasValue -Value $val
+            description = $desc
+        })
+    }
+    if ($out.Count -eq 0) {
+        foreach ($p in @(Get-ClayPotatoDefaultBiasPresets)) {
+            $val = ConvertTo-ClayPotatoBiasValue -Value $p.value
+            $out.Add([pscustomobject][ordered]@{
+                name = [string]$p.name
+                value = $val
+                valueText = Format-ClayPotatoBiasValue -Value $val
+                description = [string]$p.description
+            })
+        }
+    }
+    return @($out.ToArray())
 }
 
 function Get-ClayPotatoTextSha256 {
@@ -1375,6 +1427,8 @@ function Get-ClayPotatoManifestList {
             noGrass = [bool]($m.PSObject.Properties['includeNoGrass'] -and $m.includeNoGrass)
             noGrassSkipped = [bool]($m.PSObject.Properties['noGrassSkipped'] -and $m.noGrassSkipped)
             installedAt = if ($m.PSObject.Properties['installedAt']) { [string]$m.installedAt } else { '' }
+            updatedAt = if ($m.PSObject.Properties['updatedAt']) { [string]$m.updatedAt } else { '' }
+            proxies = if ($m.PSObject.Properties['proxies']) { @($m.proxies | Where-Object { $_ -and $_.name } | ForEach-Object { [string]$_.name }) } else { @() }
             uninstalled = $uninstalled
         })
     }
@@ -2260,6 +2314,391 @@ function Invoke-ClayPotatoRestore {
     }
 }
 
+function Get-ClayPotatoManifestIntegrity {
+    param($Manifest)
+    $issues = New-Object System.Collections.Generic.List[object]
+    $checks = New-Object System.Collections.Generic.List[object]
+    $result = [ordered]@{
+        ok = $false
+        filesChecked = 0
+        issues = @()
+        checks = @()
+    }
+    if (-not $Manifest -or -not $Manifest.PSObject.Properties['kind'] -or [string]$Manifest.kind -ne 'RigKitClayPotatoManifest') {
+        $issues.Add([pscustomobject][ordered]@{ name = 'manifest'; kind = 'manifest'; status = 'blocked'; reason = 'Not a RIGKIT Clay Potato manifest.' })
+        $result.issues = @($issues.ToArray())
+        return [pscustomobject]$result
+    }
+    if ($Manifest.PSObject.Properties['uninstalled'] -and [bool]$Manifest.uninstalled) {
+        $issues.Add([pscustomobject][ordered]@{ name = 'manifest'; kind = 'manifest'; status = 'blocked'; reason = 'Manifest is already marked as uninstalled.' })
+        $result.issues = @($issues.ToArray())
+        return [pscustomobject]$result
+    }
+    $targetDir = [string]$Manifest.targetDir
+    $targetOk = $true
+    if (-not (Test-ClayPotatoSafeGameDir -Directory $targetDir)) {
+        $issues.Add([pscustomobject][ordered]@{ name = 'target'; kind = 'target'; status = 'blocked'; reason = 'Target folder is not a safe game folder.' })
+        $targetOk = $false
+    } elseif (-not (Test-Path -LiteralPath $targetDir -PathType Container)) {
+        $issues.Add([pscustomobject][ordered]@{ name = 'target'; kind = 'target'; status = 'missing'; reason = 'Target game folder no longer exists.' })
+        $targetOk = $false
+    }
+    $cfg = Get-ClayPotatoConfig
+    $allowedWrapper = New-Object System.Collections.Generic.List[string]
+    foreach ($wrapperName in @($cfg.proxy.fileName, $cfg.proxy9.fileName, $cfg.proxy.iniFileName, $cfg.proxy9.iniFileName)) {
+        if ([string]::IsNullOrWhiteSpace([string]$wrapperName)) { continue }
+        $lowerName = ([string]$wrapperName).ToLowerInvariant()
+        if (-not $allowedWrapper.Contains($lowerName)) { $allowedWrapper.Add($lowerName) }
+    }
+    if ($targetOk) {
+        foreach ($f in @($Manifest.files)) {
+            if (-not $f) { continue }
+            $name = [string]$f.name
+            $kind = if ($f.PSObject.Properties['kind']) { [string]$f.kind } else { 'file' }
+            $action = if ($f.PSObject.Properties['action']) { ([string]$f.action).ToLowerInvariant() } else { '' }
+            if (-not $allowedWrapper.Contains($name.ToLowerInvariant())) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'blocked'; reason = 'Unexpected file name in manifest.' })
+                continue
+            }
+            if ($action -ne 'added' -and $action -ne 'replaced') {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'blocked'; reason = 'Unknown manifest file action.' })
+                continue
+            }
+            $destPath = Join-Path $targetDir $name
+            if (-not (Test-ClayPotatoPathWithin -Path $destPath -Parent $targetDir)) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'blocked'; reason = 'Destination escaped the game folder.' })
+                continue
+            }
+            $installedSha = if ($f.PSObject.Properties['installedSha256']) { [string]$f.installedSha256 } else { '' }
+            if (-not $installedSha) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'blocked'; reason = 'Manifest file entry is missing its installed hash.' })
+                continue
+            }
+            if (-not (Test-Path -LiteralPath $destPath -PathType Leaf)) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'missing'; reason = 'Installed file is missing.' })
+                continue
+            }
+            $currentHash = Get-ClayPotatoSha256 -Path $destPath
+            if ($currentHash -ine $installedSha) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'changed'; reason = 'File changed after install (hash mismatch).' })
+                continue
+            }
+            $checks.Add([pscustomobject][ordered]@{ name = $name; kind = $kind; status = 'ok'; sha256 = $currentHash })
+        }
+        foreach ($ce in @($Manifest.configEdits)) {
+            if (-not $ce) { continue }
+            $name = [string]$ce.name
+            $destPath = [string]$ce.path
+            $action = if ($ce.PSObject.Properties['action']) { ([string]$ce.action).ToLowerInvariant() } else { '' }
+            if ($action -ne 'modified') {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; status = 'blocked'; reason = 'Unknown config edit action.' })
+                continue
+            }
+            $destDir = ''
+            try { $destDir = Split-Path -Parent $destPath } catch { $destDir = '' }
+            if (-not $destPath -or [System.IO.Path]::GetFileName($destPath) -ine 'Engine.ini' -or -not (Test-ClayPotatoSafeGameDir -Directory $destDir)) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; status = 'blocked'; reason = 'Config target path is invalid or unsafe.' })
+                continue
+            }
+            $installedSha = if ($ce.PSObject.Properties['installedSha256']) { [string]$ce.installedSha256 } else { '' }
+            if (-not $installedSha) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; status = 'blocked'; reason = 'Config edit entry is missing its installed hash.' })
+                continue
+            }
+            if (-not (Test-Path -LiteralPath $destPath -PathType Leaf)) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; status = 'missing'; reason = 'Installed Engine.ini is missing.' })
+                continue
+            }
+            $currentHash = Get-ClayPotatoSha256 -Path $destPath
+            if ($currentHash -ine $installedSha) {
+                $issues.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; status = 'changed'; reason = 'Engine.ini changed after install (hash mismatch).' })
+                continue
+            }
+            $checks.Add([pscustomobject][ordered]@{ name = $name; kind = 'config'; status = 'ok'; sha256 = $currentHash })
+        }
+    }
+    $result.ok = [bool]($issues.Count -eq 0)
+    $result.filesChecked = [int]$checks.Count
+    $result.issues = @($issues.ToArray())
+    $result.checks = @($checks.ToArray())
+    return [pscustomobject]$result
+}
+
+function Get-ClayPotatoBiasChangePreview {
+    param(
+        [string]$ManifestPath,
+        [object]$Bias = 0
+    )
+    $preview = [ordered]@{
+        ok = $false
+        canApply = $false
+        error = ''
+        manifestPath = $ManifestPath
+        gameName = ''
+        targetExe = ''
+        targetDir = ''
+        oldBias = ''
+        newBias = ''
+        iniPath = ''
+        newIniSha256 = ''
+        newIniSizeBytes = 0
+        filesChecked = 0
+        issues = @()
+        proxies = @()
+        lines = @()
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($ManifestPath) -or -not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        $preview.error = "Manifest not found: $ManifestPath"
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    try {
+        $m = Get-Content -LiteralPath $ManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        $preview.error = "Could not parse manifest: $($_.Exception.Message)"
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    if (-not $m -or -not $m.PSObject.Properties['kind'] -or [string]$m.kind -ne 'RigKitClayPotatoManifest') {
+        $preview.error = 'Not a RIGKIT Clay Potato manifest.'
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    $cfg = Get-ClayPotatoConfig
+    $iniFileName = if ($cfg.proxy.iniFileName) { [string]$cfg.proxy.iniFileName } else { 'claypotato.ini' }
+    try {
+        $newBiasValue = ConvertTo-ClayPotatoBiasValue -Value $Bias
+    } catch {
+        $preview.error = $_.Exception.Message
+        $preview.lines = @($preview.error)
+        return [pscustomobject]$preview
+    }
+    $newBiasText = Format-ClayPotatoBiasValue -Value $newBiasValue
+    $oldRaw = if ($m.PSObject.Properties['bias']) { [string]$m.bias } else { '' }
+    $oldBiasText = $oldRaw
+    try { $oldBiasText = Format-ClayPotatoBiasValue -Value (ConvertTo-ClayPotatoBiasValue -Value $oldRaw) } catch { }
+    $preview.gameName = if ($m.PSObject.Properties['gameName']) { [string]$m.gameName } else { '' }
+    $preview.targetExe = if ($m.PSObject.Properties['targetExe']) { [string]$m.targetExe } else { '' }
+    $preview.targetDir = if ($m.PSObject.Properties['targetDir']) { [string]$m.targetDir } else { '' }
+    $preview.oldBias = $oldBiasText
+    $preview.newBias = $newBiasText
+    $proxyNames = @()
+    if ($m.PSObject.Properties['proxies']) {
+        $proxyNames = @($m.proxies | Where-Object { $_ } | ForEach-Object {
+            if ($_.PSObject.Properties['api'] -and $_.api) { "$([string]$_.name) ($([string]$_.api))" } else { [string]$_.name }
+        })
+    }
+    if ($proxyNames.Count -eq 0 -and $m.PSObject.Properties['files']) {
+        $proxyNames = @($m.files | Where-Object { $_ -and $_.PSObject.Properties['kind'] -and [string]$_.kind -eq 'proxy' -and $_.name } | ForEach-Object { [string]$_.name })
+    }
+    $preview.proxies = @($proxyNames)
+    $lines.Add('RIGKIT Clay Potato Lab - Change Bias Preview (read-only)')
+    $lines.Add("Game: $($preview.gameName)")
+    $lines.Add("Target: $($preview.targetDir)")
+    if ($proxyNames.Count -gt 0) { $lines.Add("Proxies: $($proxyNames -join ', ')") }
+    $lines.Add("Texture bias: +$oldBiasText -> +$newBiasText")
+    $lines.Add("File to update: $iniFileName only. Proxy DLLs and Engine.ini stay untouched.")
+
+    $issues = New-Object System.Collections.Generic.List[object]
+    $integrity = Get-ClayPotatoManifestIntegrity -Manifest $m
+    $preview.filesChecked = [int]$integrity.filesChecked
+    foreach ($issue in @($integrity.issues)) { if ($issue) { $issues.Add($issue) } }
+    if ($integrity.ok) {
+        $lines.Add("Integrity check: OK ($($integrity.filesChecked) installed file(s) match manifest hashes)")
+    } else {
+        $lines.Add('Integrity check: BLOCKED')
+        foreach ($issue in @($integrity.issues)) {
+            if ($issue) { $lines.Add("  [BLOCKED] $($issue.name) - $($issue.reason)") }
+        }
+    }
+    $iniEntries = @()
+    if ($m.PSObject.Properties['files']) {
+        $iniEntries = @($m.files | Where-Object { $_ -and [string]$_.name -ieq $iniFileName -and $_.PSObject.Properties['kind'] -and [string]$_.kind -eq 'ini' })
+    }
+    if ($iniEntries.Count -ne 1) {
+        $reason = "Manifest must contain exactly one $iniFileName entry (found $($iniEntries.Count))."
+        $issues.Add([pscustomobject][ordered]@{ name = $iniFileName; kind = 'ini'; status = 'blocked'; reason = $reason })
+        $lines.Add("  [BLOCKED] $iniFileName - $reason")
+    } else {
+        $iniEntry = $iniEntries[0]
+        $targetDirForIni = [string]$preview.targetDir
+        if (-not (Test-ClayPotatoSafeGameDir -Directory $targetDirForIni)) {
+            $reason = 'Target folder is not a safe game folder for claypotato.ini.'
+            $issues.Add([pscustomobject][ordered]@{ name = $iniFileName; kind = 'ini'; status = 'blocked'; reason = $reason })
+            $lines.Add("  [BLOCKED] $iniFileName - $reason")
+        } else {
+            $candidateIni = Join-Path $targetDirForIni $iniFileName
+            if (-not (Test-ClayPotatoPathWithin -Path $candidateIni -Parent $targetDirForIni)) {
+                $reason = 'claypotato.ini path escaped the game folder.'
+                $issues.Add([pscustomobject][ordered]@{ name = $iniFileName; kind = 'ini'; status = 'blocked'; reason = $reason })
+                $lines.Add("  [BLOCKED] $iniFileName - $reason")
+            } else {
+                $preview.iniPath = $candidateIni
+            }
+        }
+    }
+    if ($oldBiasText -eq $newBiasText) {
+        $reason = "New bias +$newBiasText is the same as the current installed bias."
+        $issues.Add([pscustomobject][ordered]@{ name = 'bias'; kind = 'bias'; status = 'blocked'; reason = $reason })
+        $lines.Add("  [BLOCKED] $reason")
+    }
+    if ($preview.targetExe -and (Test-ClayPotatoGameRunning -TargetExe $preview.targetExe)) {
+        $reason = 'The game executable is currently running. Close the game before changing bias.'
+        $issues.Add([pscustomobject][ordered]@{ name = 'game'; kind = 'game'; status = 'blocked'; reason = $reason })
+        $lines.Add("  [BLOCKED] $reason")
+    }
+    $newContent = Get-ClayPotatoProxyIniContent -Config $cfg -Bias $newBiasValue
+    $preview.newIniSha256 = Get-ClayPotatoTextSha256 -Text $newContent
+    $utf8Probe = New-Object System.Text.UTF8Encoding($false)
+    $preview.newIniSizeBytes = [int64]$utf8Probe.GetByteCount($newContent)
+    $preview.issues = @($issues.ToArray())
+    $preview.canApply = [bool]($issues.Count -eq 0)
+    $preview.ok = $true
+    $lines.Add('')
+    $biasToken = if ($cfg.safety.PSObject.Properties['biasToken'] -and $cfg.safety.biasToken) { [string]$cfg.safety.biasToken } else { 'BIAS' }
+    if ($preview.canApply) {
+        $lines.Add("Status: READY - only claypotato.ini and its manifest entry will be updated. Typed $biasToken confirmation is required.")
+    } else {
+        $lines.Add('Status: BLOCKED - resolve the blockers above before changing bias.')
+        if (-not $integrity.ok) {
+            $lines.Add('Restore or inspect this install manifest before trying again. Nothing has been modified.')
+        }
+    }
+    $lines.Add('Preview only: nothing has been written yet.')
+    $preview.lines = @($lines.ToArray())
+    return [pscustomobject]$preview
+}
+
+function Invoke-ClayPotatoBiasChange {
+    param(
+        [string]$ManifestPath,
+        [object]$Bias = 0,
+        [switch]$Approved,
+        [string]$ConfirmToken = ''
+    )
+    $report = [ordered]@{
+        ok = $false
+        error = ''
+        manifestPath = $ManifestPath
+        gameName = ''
+        targetExe = ''
+        targetDir = ''
+        oldBias = ''
+        newBias = ''
+        iniPath = ''
+        oldIniSha256 = ''
+        newIniSha256 = ''
+        updatedAt = ''
+        biasHistoryCount = 0
+        bytesWritten = 0
+        results = @()
+    }
+    try {
+        if (-not $Approved) { throw 'Bias change refused: the explicit -Approved switch is required.' }
+        $cfg = Get-ClayPotatoConfig
+        $expectedToken = if ($cfg.safety.PSObject.Properties['biasToken'] -and $cfg.safety.biasToken) { [string]$cfg.safety.biasToken } else { 'BIAS' }
+        if (([string]$ConfirmToken).Trim().ToUpperInvariant() -ne $expectedToken.ToUpperInvariant()) {
+            throw "Bias change refused: typed $expectedToken confirmation is required."
+        }
+        $preview = Get-ClayPotatoBiasChangePreview -ManifestPath $ManifestPath -Bias $Bias
+        if (-not $preview.ok) { throw "Bias change refused: $($preview.error)" }
+        $report.gameName = [string]$preview.gameName
+        $report.targetExe = [string]$preview.targetExe
+        $report.targetDir = [string]$preview.targetDir
+        $report.oldBias = [string]$preview.oldBias
+        $report.newBias = [string]$preview.newBias
+        $report.iniPath = [string]$preview.iniPath
+        if (-not $preview.canApply) {
+            $reasons = @($preview.issues | Where-Object { $_ -and $_.reason } | ForEach-Object { "$($_.name): $($_.reason)" })
+            if ($reasons.Count -eq 0) { $reasons = @('The manifest is not in a safe state to change bias.') }
+            throw "Bias change refused: $($reasons -join '; ')"
+        }
+        $m = Get-Content -LiteralPath $ManifestPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $iniFileName = if ($cfg.proxy.iniFileName) { [string]$cfg.proxy.iniFileName } else { 'claypotato.ini' }
+        $iniEntries = @($m.files | Where-Object { $_ -and [string]$_.name -ieq $iniFileName -and $_.PSObject.Properties['kind'] -and [string]$_.kind -eq 'ini' })
+        if ($iniEntries.Count -ne 1) { throw "Bias change refused: manifest must contain exactly one $iniFileName entry." }
+        $iniEntry = $iniEntries[0]
+        $targetDir = [string]$m.targetDir
+        if (-not (Test-ClayPotatoSafeGameDir -Directory $targetDir)) { throw 'Bias change refused: target folder is not a safe game folder.' }
+        $iniPath = Join-Path $targetDir $iniFileName
+        if (-not (Test-ClayPotatoPathWithin -Path $iniPath -Parent $targetDir)) { throw 'Bias change refused: claypotato.ini escaped the game folder.' }
+        if (-not (Test-Path -LiteralPath $iniPath -PathType Leaf)) { throw 'Bias change refused: installed claypotato.ini is missing.' }
+        if ([string]$m.targetExe -and (Test-ClayPotatoGameRunning -TargetExe ([string]$m.targetExe))) {
+            throw 'Bias change refused: the game is currently running. Close it first.'
+        }
+        $oldIniSha = if ($iniEntry.PSObject.Properties['installedSha256']) { [string]$iniEntry.installedSha256 } else { '' }
+        $currentIniHash = Get-ClayPotatoSha256 -Path $iniPath
+        if (-not $oldIniSha -or $currentIniHash -ine $oldIniSha) {
+            throw 'Bias change refused: claypotato.ini changed after install (hash mismatch). Restore or inspect the manifest first.'
+        }
+        $freshIntegrity = Get-ClayPotatoManifestIntegrity -Manifest $m
+        if (-not $freshIntegrity.ok) {
+            $reasons = @($freshIntegrity.issues | Where-Object { $_ } | ForEach-Object { "$($_.name): $($_.reason)" })
+            throw "Bias change refused: $($reasons -join '; ')"
+        }
+        $biasValue = ConvertTo-ClayPotatoBiasValue -Value $Bias
+        $newBiasText = Format-ClayPotatoBiasValue -Value $biasValue
+        $newContent = Get-ClayPotatoProxyIniContent -Config $cfg -Bias $biasValue
+        $newHash = Get-ClayPotatoTextSha256 -Text $newContent
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        $newSize = [int64]$utf8.GetByteCount($newContent)
+        $oldIniBytes = [System.IO.File]::ReadAllBytes($iniPath)
+        $oldManifestText = [System.IO.File]::ReadAllText($ManifestPath)
+        $now = (Get-Date).ToString('o')
+        $history = New-Object System.Collections.Generic.List[object]
+        if ($m.PSObject.Properties['biasHistory']) {
+            foreach ($h in @($m.biasHistory)) { if ($h) { $history.Add($h) } }
+        }
+        $history.Add([pscustomobject][ordered]@{
+            from = [string]$preview.oldBias
+            to = $newBiasText
+            at = $now
+            by = 'RIGKIT v4.1.0'
+        })
+        $m | Add-Member -NotePropertyName bias -NotePropertyValue $newBiasText -Force
+        $m | Add-Member -NotePropertyName updatedAt -NotePropertyValue $now -Force
+        $m | Add-Member -NotePropertyName updatedBy -NotePropertyValue 'RIGKIT v4.1.0' -Force
+        $m | Add-Member -NotePropertyName biasHistory -NotePropertyValue @($history.ToArray()) -Force
+        $iniEntry | Add-Member -NotePropertyName installedSha256 -NotePropertyValue $newHash -Force
+        $iniEntry | Add-Member -NotePropertyName installedSizeBytes -NotePropertyValue $newSize -Force
+        $newManifestJson = ($m | ConvertTo-Json -Depth 8)
+        try {
+            [System.IO.File]::WriteAllText($iniPath, $newContent, $utf8)
+            if ((Get-ClayPotatoSha256 -Path $iniPath) -ine $newHash) {
+                throw 'Written claypotato.ini hash verification failed.'
+            }
+            [System.IO.File]::WriteAllText($ManifestPath, $newManifestJson, $utf8)
+        } catch {
+            try { [System.IO.File]::WriteAllBytes($iniPath, $oldIniBytes) } catch { }
+            try { [System.IO.File]::WriteAllText($ManifestPath, $oldManifestText, $utf8) } catch { }
+            throw
+        }
+        $report.ok = $true
+        $report.oldIniSha256 = $oldIniSha
+        $report.newIniSha256 = $newHash
+        $report.updatedAt = $now
+        $report.biasHistoryCount = [int]$history.Count
+        $report.bytesWritten = [int]$newSize
+        $report.results = @([pscustomobject][ordered]@{
+            name = $iniFileName
+            kind = 'ini'
+            status = 'updated'
+            ok = $true
+            oldSha256 = $oldIniSha
+            newSha256 = $newHash
+            sizeBytes = $newSize
+        })
+        Write-ClayPotatoLog "Changed Clay Potato bias for $($m.gameName): +$($preview.oldBias) -> +$newBiasText; only $iniFileName rewritten; manifest $ManifestPath; history=$($history.Count)"
+        return [pscustomobject]$report
+    } catch {
+        $report.ok = $false
+        $report.error = $_.Exception.Message
+        Write-ClayPotatoLog "Bias change failed: $($_.Exception.Message)"
+        return [pscustomobject]$report
+    }
+}
+
 # ==============================================================================
 # Interactive menu (GPU Tweaks -> Clay Potato Lab)
 # ==============================================================================
@@ -2333,48 +2772,129 @@ function Select-ClayPotatoGameFromReport {
     return $null
 }
 
-function Show-ClayPotatoBiasMenu {
+function Select-ClayPotatoBiasInteractive {
+    param(
+        [object]$CurrentValue = 0,
+        [string]$Title = 'FULL CLAY POTATO TEXTURE BIAS',
+        [string]$Subtitle = 'Local D3D9/D3D11 proxy (not DXVK)',
+        [string]$MenuKey = 'claypotatobias'
+    )
+    try { $currentVal = ConvertTo-ClayPotatoBiasValue -Value $CurrentValue } catch { $currentVal = [decimal]0 }
+    $cfg = Get-ClayPotatoConfig
+    $minText = Format-ClayPotatoBiasValue -Value ([decimal]$cfg.proxy.biasMin)
+    $maxText = Format-ClayPotatoBiasValue -Value ([decimal]$cfg.proxy.biasMax)
+    $presets = @(Get-ClayPotatoBiasPresets)
     while ($true) {
-        $current = Format-ClayPotatoBiasValue -Value ([decimal]$script:ClayPotatoBias)
-        $items = @(
-            @{ Key = '0'; Label = '0.00 - passthrough'; Color = $grn; Desc = 'Proxy loads but vtable is not patched' },
-            @{ Key = '1'; Label = '+1.00 - light softening'; Color = $cyn; Desc = 'Same ceiling as official DXVK' },
-            @{ Key = '2'; Label = '+3.00 - medium clay'; Color = $cyn; Desc = 'Adds 3.0 to MipLODBias on mip samplers' },
-            @{ Key = '3'; Label = '+6.00 - heavy clay'; Color = $yel; Desc = 'Strong blur; results vary by game' },
-            @{ Key = '4'; Label = '+10.00 - extreme'; Color = $yel; Desc = 'Very heavy mip blur; experimental' },
-            @{ Key = '5'; Label = '+15.99 - maximum proxy clamp'; Color = $red; Desc = 'Native Direct3D upper clamp in the local proxy' },
-            @{ Key = 'C'; Label = 'Custom value (0.00 to +15.99)'; Color = $cyn; Desc = 'Enter a decimal value manually' },
-            @{ Key = 'B'; Label = 'Back to Clay Potato Lab'; Color = $gry; Desc = "Current: +$current" }
-        )
+        $currentText = Format-ClayPotatoBiasValue -Value $currentVal
+        $items = @()
+        $keyMap = @{}
+        for ($i = 0; $i -lt $presets.Count; $i++) {
+            $p = $presets[$i]
+            $key = [string]($i + 1)
+            $keyMap[$key] = $p.value
+            $color = if ($p.value -eq 0) { $grn } elseif ($p.value -le 3) { $cyn } elseif ($p.value -le 10) { $yel } else { $red }
+            $desc = Get-ClayPotatoShortText -Text ([string]$p.description) -MaxLength 78
+            $items += @{ Key = $key; Label = "$($p.name) (+$($p.valueText))"; Color = $color; Desc = $desc }
+        }
+        $items += @{ Key = 'C'; Label = 'Custom number (0.00 to +15.99)'; Color = $cyn; Desc = "Enter an exact value manually; current +$currentText" }
+        $items += @{ Key = 'B'; Label = 'Back'; Color = $gry; Desc = "Current +$currentText" }
         $header = {
             Show-ClayPotatoBanner
-            Write-Host "  ${cyn}:: FULL CLAY POTATO TEXTURE BIAS ::$rst   ${gry}Local D3D9/D3D11 proxy (not DXVK)$rst"
-            Write-Host "  ${slv}Next install:$rst ${wht}+$current$rst   ${gry}Range 0.00 to +15.99; DLL clamps to -16.0 to +15.99.$rst"
-            Write-Host "  ${gry}Sampler MipLODBias only. Native resolution is kept; no resolution scaling or auto preset.$rst"
+            Write-Host "  ${cyn}:: $Title ::$rst   ${gry}$Subtitle$rst"
+            Write-Host "  ${slv}Current bias:$rst ${wht}+$currentText$rst   ${gry}Range $minText to +$maxText; DLL clamps to -16.0 to +15.99.$rst"
+            Write-Host "  ${gry}Sampler MipLODBias only. Native resolution and texture colors are kept; no scaling.$rst"
             Write-Host ''
         }
-        $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotatobias'
-        if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return }
-        switch ($pick) {
-            '0' { $script:ClayPotatoBias = [decimal]0 }
-            '1' { $script:ClayPotatoBias = [decimal]1 }
-            '2' { $script:ClayPotatoBias = [decimal]3 }
-            '3' { $script:ClayPotatoBias = [decimal]6 }
-            '4' { $script:ClayPotatoBias = [decimal]10 }
-            '5' { $script:ClayPotatoBias = [decimal]15.99 }
-            'C' {
-                $raw = Read-Host "  Enter texture bias from 0.00 to +15.99, or Enter to cancel"
-                if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                    try {
-                        $script:ClayPotatoBias = ConvertTo-ClayPotatoBiasValue -Value $raw
-                    } catch {
-                        Write-Host "  ${red}[ERROR]$rst $($_.Exception.Message)"
-                        Read-Host "  Press Enter to continue"
-                    }
-                }
+        $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey $MenuKey
+        if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return $null }
+        if ($pick -eq 'C') {
+            $raw = Read-Host "  Enter texture bias from $minText to +$maxText, or Enter to cancel"
+            if ([string]::IsNullOrWhiteSpace($raw)) { continue }
+            try {
+                return (ConvertTo-ClayPotatoBiasValue -Value $raw)
+            } catch {
+                Write-Host "  ${red}[ERROR]$rst $($_.Exception.Message)"
+                Read-Host "  Press Enter to continue"
+                continue
             }
         }
+        if ($keyMap.ContainsKey([string]$pick)) { return $keyMap[[string]$pick] }
     }
+}
+
+function Show-ClayPotatoBiasMenu {
+    while ($true) {
+        $picked = Select-ClayPotatoBiasInteractive -CurrentValue $script:ClayPotatoBias -MenuKey 'claypotatobias'
+        if ($null -eq $picked) { return }
+        $script:ClayPotatoBias = [decimal]$picked
+    }
+}
+
+function Show-ClayPotatoChangeBiasMenu {
+    $manifests = @(Get-ClayPotatoManifestList)
+    if ($manifests.Count -eq 0) {
+        Write-Host "  ${gry}No active RIGKIT Clay Potato manifests found in Backups\\ClayPotato.$rst"
+        Read-Host "  Press Enter to continue"
+        return
+    }
+    $shown = @($manifests | Select-Object -First 24)
+    $items = @()
+    for ($i = 0; $i -lt $shown.Count; $i++) {
+        $m = $shown[$i]
+        $proxyTxt = if (@($m.proxies).Count -gt 0) { @($m.proxies) -join ', ' } else { 'proxy' }
+        $ngMenuLabel = if ($m.noGrass) { 'ON' } elseif ($m.noGrassSkipped) { 'SKIPPED' } else { 'OFF' }
+        $desc = Get-ClayPotatoShortText -Text "bias +$($m.bias) | $proxyTxt | NoGrass=$ngMenuLabel" -MaxLength 78
+        $items += @{ Key = [string]($i + 1); Label = "Change Bias: $($m.gameName)"; Color = $yel; Desc = $desc }
+    }
+    $items += @{ Key = 'B'; Label = 'Cancel'; Color = $gry; Desc = 'Return without changing bias' }
+    $header = {
+        Show-ClayPotatoBanner
+        Write-Host "  ${cyn}:: CHANGE BIAS (INSTALLED) ::$rst"
+        Write-Host "  ${gry}Only claypotato.ini and its manifest entry are updated; installed hashes are verified first.$rst"
+        Write-Host ''
+    }
+    $pick = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotatochangepick'
+    if (-not $pick -or $pick -eq 'BACK' -or $pick -eq 'B') { return }
+    $idx = 0
+    if (-not ([int]::TryParse([string]$pick, [ref]$idx) -and $idx -ge 1 -and $idx -le $shown.Count)) { return }
+    $selected = $shown[$idx - 1]
+    $currentVal = [decimal]0
+    try { $currentVal = ConvertTo-ClayPotatoBiasValue -Value $selected.bias } catch { $currentVal = [decimal]0 }
+    $newBias = Select-ClayPotatoBiasInteractive -CurrentValue $currentVal -Title "CHANGE BIAS: $($selected.gameName)" -Subtitle 'Only claypotato.ini is rewritten; proxy DLLs and Engine.ini stay untouched' -MenuKey 'claypotatobiaschange'
+    if ($null -eq $newBias) { return }
+    $preview = Get-ClayPotatoBiasChangePreview -ManifestPath ([string]$selected.manifestPath) -Bias $newBias
+    Clear-Host
+    Show-ClayPotatoBanner
+    Write-ClayPotatoLines $preview.lines
+    if (-not $preview.ok -or -not $preview.canApply) {
+        Read-Host "  Press Enter to continue"
+        return
+    }
+    $tokenExpected = 'BIAS'
+    try {
+        $cfg = Get-ClayPotatoConfig
+        if ($cfg.safety.PSObject.Properties['biasToken'] -and $cfg.safety.biasToken) { $tokenExpected = [string]$cfg.safety.biasToken }
+    } catch { }
+    Write-Host ''
+    $token = (Read-Host "  Type $tokenExpected to update bias, or Enter to cancel").Trim().ToUpperInvariant()
+    if ($token -ne $tokenExpected.ToUpperInvariant()) {
+        Write-Host "  ${gry}Bias change cancelled.$rst"
+        Read-Host "  Press Enter to continue"
+        return
+    }
+    $res = Invoke-ClayPotatoBiasChange -ManifestPath ([string]$selected.manifestPath) -Bias $newBias -Approved -ConfirmToken $token
+    Clear-Host
+    Show-ClayPotatoBanner
+    if ($res.ok) {
+        Write-Host "  ${grn}[BIAS UPDATED]$rst +$($res.oldBias) -> +$($res.newBias)   ${gry}(claypotato.ini only)$rst"
+        Write-Host "  ${gry}Manifest: $($res.manifestPath)$rst"
+        Write-Host ''
+        $lines = @('Next steps:', '  Close the game completely and relaunch it so the proxy reloads the new bias.', '  Proxy DLLs and Engine.ini were not changed.', '  Use Installed Manifests & Restore any time to undo this install.')
+        Write-ClayPotatoLines $lines
+    } else {
+        Write-Host "  ${red}[BIAS CHANGE REFUSED / FAILED]$rst $($res.error)"
+    }
+    Read-Host "  Press Enter to continue"
 }
 
 function Get-ClayPotatoScopeLines {
@@ -2398,7 +2918,13 @@ function Get-ClayPotatoScopeLines {
     $lines.Add('  If blocked or unavailable, preview warns and the install falls back to clay-only with no config edit.')
     $lines.Add('  Results vary by game; some titles may ignore the cvars or regenerate configs.')
     $lines.Add('')
+    $biasTokenLabel = 'BIAS'
+    try {
+        $scopeCfg = Get-ClayPotatoConfig
+        if ($scopeCfg.safety.PSObject.Properties['biasToken'] -and $scopeCfg.safety.biasToken) { $biasTokenLabel = [string]$scopeCfg.safety.biasToken }
+    } catch { }
     $lines.Add('Every install is preview-first with typed OVERWRITE (if needed), typed CLAY, per-game manifest in Backups\\ClayPotato.')
+    $lines.Add("Changing bias verifies installed file hashes first, rewrites only claypotato.ini, and needs typed $biasTokenLabel.")
     $lines.Add('Restore is typed RESTORE and touches only files recorded in that manifest.')
     $lines.Add('RIGKIT never writes to System32, SysWOW64, or the Windows folder.')
     return @($lines.ToArray())
@@ -2470,19 +2996,20 @@ function Show-ClayPotatoMenu {
             Write-Host "  ${cyn}:: CLAY POTATO LAB ::$rst   ${gry}Experimental texture-only clay + no grass/vegetation$rst"
             Write-Host "  ${slv}Target:$rst ${wht}$targetText$rst   ${slv}Active manifests:$rst ${yel}$activeCount$rst"
             Write-Host "  ${slv}Bias:$rst ${wht}+$biasText$rst   ${slv}No Grass:$rst ${wht}$noGrassText$rst   ${gry}Local D3D9/D3D11 proxy (not DXVK)$rst"
-            Write-Host "  ${gry}Read-only PE/config offset scan first. Preview, typed CLAY, per-game manifest, typed RESTORE.$rst"
+            Write-Host "  ${gry}Read-only PE/config offset scan first. Preview, typed CLAY, per-game manifest, typed BIAS/RESTORE.$rst"
             Write-Host ''
         }
         $items = @(
             @{ Key = '1'; Label = 'Scan Games (Automatic)'; Color = $cyn; Desc = 'Read-only running + Steam scan with PE import offsets' },
             @{ Key = '2'; Label = 'Manual Target (.exe or folder)'; Color = $cyn; Desc = 'Type or drag a game exe/folder; full offset report' },
-            @{ Key = '3'; Label = "Texture Bias (+$biasText)"; Color = $cyn; Desc = '0.00 to +15.99 local D3D9/D3D11 sampler bias' },
+            @{ Key = '3'; Label = "Texture Bias (+$biasText)"; Color = $cyn; Desc = 'Presets with descriptions plus custom 0.00 to +15.99' },
             @{ Key = '4'; Label = "No Grass / Vegetation ($noGrassText)"; Color = $cyn; Desc = 'Plaintext Engine.ini block; falls back to clay-only if blocked' },
             @{ Key = '5'; Label = 'Preview Install (Selected Game)'; Color = $grn; Desc = 'Read-only: files, config edit, conflicts, blockers' },
             @{ Key = '6'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, typed OVERWRITE if needed, typed CLAY' },
-            @{ Key = '7'; Label = 'Installed Manifests & Restore...'; Color = $yel; Desc = 'Preview and type RESTORE; manifest-only undo' },
-            @{ Key = '8'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'Educational scope, no anti-cheat bypass, limits' },
-            @{ Key = '9'; Label = 'View Clay Potato Log'; Color = $gry; Desc = 'Last 30 lines from Logs\\claypotato.log' },
+            @{ Key = '7'; Label = 'Change Bias (Installed...)'; Color = $yel; Desc = 'Hash-check manifest, rewrite claypotato.ini only, typed BIAS' },
+            @{ Key = '8'; Label = 'Installed Manifests & Restore...'; Color = $yel; Desc = 'Preview and type RESTORE; manifest-only undo' },
+            @{ Key = '9'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'Educational scope, no anti-cheat bypass, limits' },
+            @{ Key = 'L'; Label = 'View Clay Potato Log'; Color = $gry; Desc = 'Last 30 lines from Logs\\claypotato.log' },
             @{ Key = 'B'; Label = 'Back to GPU Tweaks'; Color = $gry; Desc = 'Return to the GPU Tweaks hub' }
         )
         $opt = Invoke-ArrowMenu -Items $items -DrawHeader $header -MenuKey 'claypotato'
@@ -2605,7 +3132,7 @@ function Show-ClayPotatoMenu {
                 }
                 Write-Host "  ${gry}Manifest: $($res.manifestPath)$rst"
                 Write-Host ''
-                $lines = @('Next steps:', '  Close the game if it was open, then restart it normally.', '  If the game uses anti-cheat or rejects the local DLL, restore this manifest.', '  Use [7] Installed Manifests & Restore to undo every recorded change.')
+                $lines = @('Next steps:', '  Close the game if it was open, then restart it normally.', '  If the game uses anti-cheat or rejects the local DLL, restore this manifest.', '  Use [8] Installed Manifests & Restore to undo every recorded change.')
                 Write-ClayPotatoLines $lines
             } else {
                 Write-Host "  ${red}[INSTALL REFUSED / FAILED]$rst $($res.error)"
@@ -2614,9 +3141,11 @@ function Show-ClayPotatoMenu {
             continue
         }
 
-        if ($opt -eq '7') { Show-ClayPotatoRestoreMenu; continue }
+        if ($opt -eq '7') { Show-ClayPotatoChangeBiasMenu; continue }
 
-        if ($opt -eq '8') {
+        if ($opt -eq '8') { Show-ClayPotatoRestoreMenu; continue }
+
+        if ($opt -eq '9') {
             Clear-Host
             Show-ClayPotatoBanner
             Write-ClayPotatoLines (Get-ClayPotatoScopeLines)
@@ -2624,7 +3153,7 @@ function Show-ClayPotatoMenu {
             continue
         }
 
-        if ($opt -eq '9') {
+        if ($opt -eq 'L') {
             Clear-Host
             Show-ClayPotatoBanner
             Write-Host "  ${cyn}:: CLAY POTATO LOG (last 30) ::$rst"

@@ -73,6 +73,38 @@
     "mode": "Add",
     "log": false
   },
+  "biasPresets": [
+    {
+      "name": "Off",
+      "value": 0.0,
+      "description": "Passthrough: proxy loads but the mip-bias vtable is not patched."
+    },
+    {
+      "name": "Subtle",
+      "value": 1.0,
+      "description": "Official DXVK ceiling; very slight mip softening."
+    },
+    {
+      "name": "Light",
+      "value": 3.0,
+      "description": "Gentle clay look; most texture detail stays readable."
+    },
+    {
+      "name": "Medium",
+      "value": 6.0,
+      "description": "Noticeable soft clay; distant textures get blurrier."
+    },
+    {
+      "name": "Strong",
+      "value": 10.0,
+      "description": "Heavy clay effect; strong low-resolution mip sampling."
+    },
+    {
+      "name": "Max",
+      "value": 15.99,
+      "description": "Maximum local proxy bias; native Direct3D upper clamp."
+    }
+  ],
   "noGrass": {
     "configFileNames": [
       "Engine.ini"
@@ -110,6 +142,7 @@
     "confirmationToken": "CLAY",
     "restoreToken": "RESTORE",
     "overwriteToken": "OVERWRITE",
+    "biasToken": "BIAS",
     "maxConfigScanDirectories": 350,
     "maxSignatureMatchesPerPattern": 8
   }
