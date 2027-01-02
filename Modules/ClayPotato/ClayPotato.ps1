@@ -1395,6 +1395,86 @@ function Get-ClayPotatoBiasPresets {
     return @($out.ToArray())
 }
 
+function Get-ClayPotatoDefaultTestedGames {
+    return @(
+        [pscustomobject][ordered]@{
+            name = 'Paladins'
+            status = 'Tested'
+            executable = 'Paladins.exe'
+            api = 'DX11 via dynamic D3D11 load hint (static DX9 imports)'
+            proxies = @('d3d9.dll', 'd3d11.dll')
+            biasTested = 'Tested at +0.00, +10.00, +15.99'
+            noGrass = 'Clay-only fallback (no plaintext Engine.ini found)'
+            notes = 'Static d3d9.dll imports plus dynamic D3D11 hint. Default preview selects d3d9.dll; type D3D11 during install to opt in to the experimental d3d11.dll proxy. Restart the game after install.'
+        },
+        [pscustomobject][ordered]@{
+            name = 'FL84 Reborn'
+            status = 'Tested'
+            executable = 'SolarlandClient-Win64-Shipping.exe'
+            api = 'DX9 + DX11 static imports'
+            proxies = @('d3d9.dll', 'd3d11.dll')
+            biasTested = 'Tested at +1.00, +3.00, +6.00, +15.99'
+            noGrass = 'Clay-only fallback (Engine.ini.Encrypt detected; never decrypted)'
+            notes = 'Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. Encrypted Engine.ini stays untouched, so no-grass is skipped.'
+        }
+    )
+}
+
+function Get-ClayPotatoTestedGames {
+    $raw = @()
+    try {
+        $cfg = Get-ClayPotatoConfig
+        if ($cfg.PSObject.Properties['testedGames']) { $raw = @($cfg.testedGames | Where-Object { $_ }) }
+    } catch { }
+    if ($raw.Count -eq 0) { $raw = @(Get-ClayPotatoDefaultTestedGames) }
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($g in $raw) {
+        if (-not $g -or -not $g.PSObject.Properties['name']) { continue }
+        $name = ([string]$g.name).Trim()
+        if (-not $name) { continue }
+        $status = if ($g.PSObject.Properties['status']) { ([string]$g.status).Trim() } else { '' }
+        if (-not $status) { $status = 'Tested' }
+        $executable = if ($g.PSObject.Properties['executable']) { ([string]$g.executable).Trim() } else { '' }
+        $api = if ($g.PSObject.Properties['api']) { ([string]$g.api).Trim() } else { '' }
+        $proxies = @()
+        if ($g.PSObject.Properties['proxies']) {
+            $proxies = @($g.proxies | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+        }
+        $proxyText = if ($proxies.Count -gt 0) { $proxies -join ', ' } else { '' }
+        $biasTested = if ($g.PSObject.Properties['biasTested']) { ([string]$g.biasTested).Trim() } else { '' }
+        $noGrass = if ($g.PSObject.Properties['noGrass']) { ([string]$g.noGrass).Trim() } else { '' }
+        $notes = if ($g.PSObject.Properties['notes']) { ([string]$g.notes).Trim() } else { '' }
+        $out.Add([pscustomobject][ordered]@{
+            name = $name
+            status = $status
+            executable = $executable
+            api = $api
+            proxies = @($proxies)
+            proxyText = $proxyText
+            biasTested = $biasTested
+            noGrass = $noGrass
+            notes = $notes
+        })
+    }
+    if ($out.Count -eq 0) {
+        foreach ($g in @(Get-ClayPotatoDefaultTestedGames)) {
+            $proxyText = @($g.proxies | ForEach-Object { [string]$_ }) -join ', '
+            $out.Add([pscustomobject][ordered]@{
+                name = [string]$g.name
+                status = [string]$g.status
+                executable = [string]$g.executable
+                api = [string]$g.api
+                proxies = @($g.proxies)
+                proxyText = $proxyText
+                biasTested = [string]$g.biasTested
+                noGrass = [string]$g.noGrass
+                notes = [string]$g.notes
+            })
+        }
+    }
+    return @($out.ToArray())
+}
+
 function Get-ClayPotatoTextSha256 {
     param([string]$Text)
     $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -2907,6 +2987,76 @@ function Add-ClayPotatoCardBottom {
     if ($Note) { $Lines.Add("  $($P.Silver)$Note$($P.Reset)") }
 }
 
+function Split-ClayPotatoCardText {
+    param([string]$Text, [int]$MaxLength = 78)
+    $out = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
+    if ($MaxLength -lt 8) { $MaxLength = 8 }
+    $t = ([string]$Text -replace '\s+', ' ').Trim()
+    while ($t.Length -gt $MaxLength) {
+        $cut = $t.LastIndexOf(' ', $MaxLength)
+        if ($cut -lt 1) { $cut = $MaxLength }
+        $part = $t.Substring(0, $cut).TrimEnd()
+        if ($part) { $out.Add($part) }
+        $t = $t.Substring($cut).TrimStart()
+    }
+    if ($t.Length -gt 0) { $out.Add($t) }
+    return @($out.ToArray())
+}
+
+function Add-ClayPotatoCardWrappedRow {
+    param($Lines, $P, [string]$Label, [string]$Value, [string]$ValueColor = '')
+    if (-not $ValueColor) { $ValueColor = $P.White }
+    $chunks = @(Split-ClayPotatoCardText -Text ([string]$Value) -MaxLength 78)
+    if ($chunks.Count -eq 0) { $chunks = @('') }
+    Add-ClayPotatoCardRow -Lines $Lines -P $P -Label $Label -Value $chunks[0] -ValueColor $ValueColor
+    for ($i = 1; $i -lt $chunks.Count; $i++) {
+        $Lines.Add("  $($P.Gray)|$($P.Reset) $($P.Gray)$(' ' * 11)$($P.Reset) $ValueColor$($chunks[$i])$($P.Reset)")
+    }
+}
+
+function Format-ClayPotatoTestedGamesCard {
+    param([switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    $games = @(Get-ClayPotatoTestedGames | Where-Object { $_ })
+    if ($games.Count -eq 0) { return @('No tested games are configured yet.') }
+    for ($i = 0; $i -lt $games.Count; $i++) {
+        $g = $games[$i]
+        if ($i -gt 0) { $lines.Add('') }
+        $status = if ($g.PSObject.Properties['status'] -and $g.status) { ([string]$g.status).Trim() } else { 'Tested' }
+        $badge = '[' + $status.ToUpperInvariant() + ']'
+        $badgeColor = if ($status -ieq 'Tested') { $p.Green } else { $p.Yellow }
+        $exe = if ($g.PSObject.Properties['executable']) { [string]$g.executable } else { '' }
+        $title = if ($exe) { "$($g.name) [$exe]" } else { [string]$g.name }
+        Add-ClayPotatoCardTop -Lines $lines -P $p -Title $title -Badge $badge -BadgeColor $badgeColor
+        if ($g.PSObject.Properties['api'] -and $g.api) {
+            Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'API' -Value ([string]$g.api) -ValueColor $p.Cyan
+        }
+        $proxyText = ''
+        if ($g.PSObject.Properties['proxyText'] -and $g.proxyText) { $proxyText = [string]$g.proxyText }
+        elseif ($g.PSObject.Properties['proxies'] -and $g.proxies) { $proxyText = @($g.proxies | Where-Object { $_ }) -join ', ' }
+        if ($proxyText) {
+            Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'Proxies' -Value $proxyText -ValueColor $p.White
+        }
+        if ($g.PSObject.Properties['biasTested'] -and $g.biasTested) {
+            Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'Bias' -Value ([string]$g.biasTested) -ValueColor $p.Cyan
+        }
+        if ($g.PSObject.Properties['noGrass'] -and $g.noGrass) {
+            Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'No Grass' -Value ([string]$g.noGrass) -ValueColor $p.Yellow
+        }
+        if ($g.PSObject.Properties['notes'] -and $g.notes) {
+            Add-ClayPotatoCardWrappedRow -Lines $lines -P $p -Label 'Note' -Value ([string]$g.notes) -ValueColor $p.Silver
+        }
+        Add-ClayPotatoCardBottom -Lines $lines -P $p
+    }
+    $footerText = 'Experimental: user-tested setups on this PC only. Results vary by game version; unsigned proxies may be rejected by anti-cheat or online services.'
+    foreach ($chunk in @(Split-ClayPotatoCardText -Text $footerText -MaxLength 92)) {
+        $lines.Add("  $($p.Silver)$chunk$($p.Reset)")
+    }
+    return @($lines.ToArray())
+}
+
 function Format-ClayPotatoInstallPreviewCard {
     param($Plan, [switch]$Color)
     $p = Get-ClayPotatoUiPalette -Color:$Color
@@ -3362,6 +3512,7 @@ function Get-ClayPotatoScopeLines {
         $scopeCfg = Get-ClayPotatoConfig
         if ($scopeCfg.safety.PSObject.Properties['biasToken'] -and $scopeCfg.safety.biasToken) { $biasTokenLabel = [string]$scopeCfg.safety.biasToken }
     } catch { }
+    $lines.Add('Tested games list is experimental and user-tested only; results vary by game version and system.')
     $lines.Add('Every install is preview-first with typed OVERWRITE (if needed), typed CLAY, per-game manifest in Backups\\ClayPotato.')
     $lines.Add("Changing bias verifies installed file hashes first, rewrites only claypotato.ini, and needs typed $biasTokenLabel.")
     $lines.Add('Dynamic D3D11 opt-in is recorded in the manifest and removed by normal typed RESTORE.')
@@ -3426,11 +3577,18 @@ function Show-ClayPotatoMenu {
         $targetText = if ($script:ClayPotatoSelectedGame) { "$($script:ClayPotatoSelectedGame.name) [$($script:ClayPotatoSelectedGame.exeName)]" } else { 'none selected' }
         $biasText = Format-ClayPotatoBiasValue -Value ([decimal]$script:ClayPotatoBias)
         $noGrassText = if ($script:ClayPotatoIncludeNoGrass) { 'ON' } else { 'OFF' }
+        $testedText = 'none'
+        try {
+            $testedText = @(Get-ClayPotatoTestedGames | ForEach-Object { [string]$_.name }) -join ', '
+            if (-not $testedText) { $testedText = 'none' }
+            $testedText = Get-ClayPotatoShortText -Text $testedText -MaxLength 58
+        } catch { }
         $header = {
             Show-ClayPotatoBanner
             Write-Host "  ${cyn}:: CLAY POTATO LAB ::$rst   ${gry}Experimental texture-only clay + no grass/vegetation$rst"
             Write-Host "  ${slv}Target:$rst ${wht}$targetText$rst   ${slv}Active manifests:$rst ${yel}$activeCount$rst"
             Write-Host "  ${slv}Bias:$rst ${wht}+$biasText$rst   ${slv}No Grass:$rst ${wht}$noGrassText$rst   ${gry}Local D3D9/D3D11 proxy (not DXVK)$rst"
+            Write-Host "  ${slv}Tested:$rst ${wht}$testedText$rst ${gry}(experimental; [T] for details)$rst"
             Write-Host "  ${gry}Read-only PE/config offset scan first. Preview, typed CLAY, per-game manifest, typed BIAS/RESTORE.$rst"
             Write-Host ''
         }
@@ -3443,6 +3601,7 @@ function Show-ClayPotatoMenu {
             @{ Key = '6'; Label = 'Install Selected Game...'; Color = $yel; Desc = 'Preview, typed OVERWRITE if needed, typed CLAY' },
             @{ Key = '7'; Label = 'Change Bias (Installed...)'; Color = $yel; Desc = 'Hash-check manifest, rewrite claypotato.ini only, typed BIAS' },
             @{ Key = '8'; Label = 'Installed Manifests & Restore...'; Color = $yel; Desc = 'Preview and type RESTORE; manifest-only undo' },
+            @{ Key = 'T'; Label = 'Tested Games (Experimental)'; Color = $cyn; Desc = 'Paladins, FL84 Reborn, and other user-tested setups' },
             @{ Key = '9'; Label = 'Scope, Safety & Risks'; Color = $cyn; Desc = 'Educational scope, no anti-cheat bypass, limits' },
             @{ Key = 'L'; Label = 'View Clay Potato Log'; Color = $gry; Desc = 'Last 30 lines from Logs\\claypotato.log' },
             @{ Key = 'B'; Label = 'Back to GPU Tweaks'; Color = $gry; Desc = 'Return to the GPU Tweaks hub' }
@@ -3588,6 +3747,14 @@ function Show-ClayPotatoMenu {
         if ($opt -eq '7') { Show-ClayPotatoChangeBiasMenu; continue }
 
         if ($opt -eq '8') { Show-ClayPotatoRestoreMenu; continue }
+
+        if ($opt -eq 'T') {
+            Clear-Host
+            Show-ClayPotatoBanner
+            Write-ClayPotatoLines (Format-ClayPotatoTestedGamesCard -Color:(Test-ClayPotatoInteractiveColor))
+            Read-Host "  Press Enter to continue"
+            continue
+        }
 
         if ($opt -eq '9') {
             Clear-Host

@@ -60,6 +60,12 @@ removes or restores manifest-recorded files. Dynamic loading may still fail at
 runtime, and the unsigned local proxy may be rejected by anti-cheat or online
 game policies.
 
+The Clay Potato menu's `[T] Tested Games (Experimental)` card reads the
+informational `testedGames` list in `Config/ClayPotato/claypotato.json`. It
+currently records Paladins and FL84 Reborn as user-tested setups; it does not
+change proxy selection or bypass the preview, detection, or typed
+confirmation flows. Treat every entry as experimental and version-dependent.
+
 RIGKIT deploys only into a selected game folder after preview and typed `CLAY`
 confirmation, records every written file in a manifest under
 `Backups\ClayPotato\`, and restores those files with typed `RESTORE`. Restore

@@ -105,6 +105,34 @@
       "description": "Maximum local proxy bias; native Direct3D upper clamp."
     }
   ],
+  "testedGames": [
+    {
+      "name": "Paladins",
+      "status": "Tested",
+      "executable": "Paladins.exe",
+      "api": "DX11 via dynamic D3D11 load hint (static DX9 imports)",
+      "proxies": [
+        "d3d9.dll",
+        "d3d11.dll"
+      ],
+      "biasTested": "Tested at +0.00, +10.00, +15.99",
+      "noGrass": "Clay-only fallback (no plaintext Engine.ini found)",
+      "notes": "Static d3d9.dll imports plus dynamic D3D11 hint. Default preview selects d3d9.dll; type D3D11 during install to opt in to the experimental d3d11.dll proxy. Restart the game after install."
+    },
+    {
+      "name": "FL84 Reborn",
+      "status": "Tested",
+      "executable": "SolarlandClient-Win64-Shipping.exe",
+      "api": "DX9 + DX11 static imports",
+      "proxies": [
+        "d3d9.dll",
+        "d3d11.dll"
+      ],
+      "biasTested": "Tested at +1.00, +3.00, +6.00, +15.99",
+      "noGrass": "Clay-only fallback (Engine.ini.Encrypt detected; never decrypted)",
+      "notes": "Mixed static DX9/DX11 target; both proxies install together with one shared claypotato.ini. Encrypted Engine.ini stays untouched, so no-grass is skipped."
+    }
+  ],
   "noGrass": {
     "configFileNames": [
       "Engine.ini"
