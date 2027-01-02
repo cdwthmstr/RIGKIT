@@ -49,6 +49,11 @@ namespace RigKit
         public string[] D3D9Imports = new string[0];
         public string[] D3D11Imports = new string[0];
         public string[] DxgiImports = new string[0];
+        public string[] DynamicLoaderImports = new string[0];
+        public string[] DynamicD3D11Strings = new string[0];
+        public string[] DynamicD3D11EntryPoints = new string[0];
+        public bool DynamicD3D11LoadHint;
+        public bool DynamicStringScanTruncated;
         public ClayPotatoImportEntry[] ImportEntries = new ClayPotatoImportEntry[0];
         public ClayPotatoSectionInfo[] Sections = new ClayPotatoSectionInfo[0];
     }
@@ -132,6 +137,67 @@ namespace RigKit
             return value >= 0 ? string.Format("0x{0:X8}", value) : "";
         }
 
+        private static void InspectDynamicD3D11Text(string text, ref bool hasDll, ref bool hasPlain, ref bool hasSwap)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string lower = text.ToLowerInvariant();
+            if (!hasDll && lower.IndexOf("d3d11.dll", StringComparison.Ordinal) >= 0) hasDll = true;
+            string plainNeedle = "d3d11createdevice";
+            string swapSuffix = "andswapchain";
+            int idx = 0;
+            while ((idx = lower.IndexOf(plainNeedle, idx, StringComparison.Ordinal)) >= 0)
+            {
+                int after = idx + plainNeedle.Length;
+                if (after + swapSuffix.Length <= lower.Length &&
+                    string.Compare(lower, after, swapSuffix, 0, swapSuffix.Length, StringComparison.Ordinal) == 0)
+                {
+                    hasSwap = true;
+                }
+                else
+                {
+                    hasPlain = true;
+                }
+                idx += plainNeedle.Length;
+                if (hasPlain && hasSwap) break;
+            }
+        }
+
+        private static void ScanDynamicD3D11Strings(FileStream fs, List<string> dllStrings, List<string> entryPoints, out bool truncated)
+        {
+            const long maxScan = 128L * 1024L * 1024L;
+            const int chunkSize = 4 * 1024 * 1024;
+            const int overlap = 64;
+            truncated = fs.Length > maxScan;
+            long scanLen = Math.Min(fs.Length, maxScan);
+            bool hasDll = false;
+            bool hasPlain = false;
+            bool hasSwap = false;
+            long pos = 0;
+            while (pos < scanLen && !(hasDll && (hasPlain || hasSwap)))
+            {
+                int toRead = (int)Math.Min((long)chunkSize + overlap, scanLen - pos);
+                if (toRead <= 0) break;
+                byte[] buf = ReadAt(fs, pos, toRead);
+                InspectDynamicD3D11Text(Encoding.ASCII.GetString(buf), ref hasDll, ref hasPlain, ref hasSwap);
+                if (!(hasDll && (hasPlain || hasSwap)))
+                {
+                    int evenLen = toRead - (toRead % 2);
+                    if (evenLen > 0)
+                    {
+                        InspectDynamicD3D11Text(Encoding.Unicode.GetString(buf, 0, evenLen), ref hasDll, ref hasPlain, ref hasSwap);
+                    }
+                    if (!(hasDll && (hasPlain || hasSwap)) && evenLen > 2)
+                    {
+                        InspectDynamicD3D11Text(Encoding.Unicode.GetString(buf, 1, evenLen - 2), ref hasDll, ref hasPlain, ref hasSwap);
+                    }
+                }
+                pos += chunkSize;
+            }
+            if (hasDll) dllStrings.Add("d3d11.dll");
+            if (hasPlain) entryPoints.Add("D3D11CreateDevice");
+            if (hasSwap) entryPoints.Add("D3D11CreateDeviceAndSwapChain");
+        }
+
         public static ClayPotatoPeResult ProbePe(string path)
         {
             ClayPotatoPeResult res = new ClayPotatoPeResult();
@@ -147,6 +213,11 @@ namespace RigKit
                 List<string> d3d9Imports = new List<string>();
                 List<string> d3d11Imports = new List<string>();
                 List<string> dxgiImports = new List<string>();
+                List<string> dynamicLoaderImports = new List<string>();
+                HashSet<string> dynamicLoaderSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                List<string> dynamicD3D11Strings = new List<string>();
+                List<string> dynamicD3D11EntryPoints = new List<string>();
+                bool staticallyImportsD3D11 = false;
                 HashSet<string> apis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 HashSet<string> importedSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 List<string> importedList = new List<string>();
@@ -273,10 +344,13 @@ namespace RigKit
                                 else if (lower == "d3d10.dll" || lower == "d3d10core.dll" || lower == "d3d10_1.dll") apis.Add("DX10");
                                 else if (lower == "d3d11.dll") apis.Add("DX11");
                                 else if (lower == "d3d12.dll") apis.Add("DX12");
+                                if (lower == "d3d11.dll") staticallyImportsD3D11 = true;
 
                                 bool relevant = lower == "d3d11.dll" || lower == "dxgi.dll" || lower == "d3d9.dll" ||
                                                 lower == "d3d10.dll" || lower == "d3d10core.dll" || lower == "d3d12.dll";
-                                if (relevant && entries.Count < 1024)
+                                bool loaderDll = lower == "kernel32.dll" || lower == "kernelbase.dll" ||
+                                                 lower.StartsWith("api-ms-win-core-libraryloader", StringComparison.OrdinalIgnoreCase);
+                                if (relevant || loaderDll)
                                 {
                                     uint thunkRva = oft != 0 ? oft : ft;
                                     long thunkOff = MapRva(thunkRva, numSections, va, vs, rs, rp);
@@ -305,34 +379,50 @@ namespace RigKit
                                                 fn = ReadCString(fs, noff + 2, 512);
                                                 if (fn.Length == 0) continue;
                                             }
-                                            long iatLong = (long)ft + (long)idx * step;
-                                            if (iatLong > 0xFFFFFFFFL) break;
-                                            uint iatRva = (uint)iatLong;
-                                            long iatFile = MapRva(iatRva, numSections, va, vs, rs, rp);
-                                            ClayPotatoImportEntry e = new ClayPotatoImportEntry();
-                                            e.Dll = lower;
-                                            e.Function = fn;
-                                            e.IsOrdinal = ordinal;
-                                            e.IatRva = iatRva;
-                                            e.IatRvaHex = string.Format("0x{0:X8}", iatRva);
-                                            e.IatFileOffset = iatFile;
-                                            e.IatFileOffsetHex = Hex8(iatFile);
-                                            e.NameRva = nrva;
-                                            e.NameRvaHex = nrva > 0 ? string.Format("0x{0:X8}", nrva) : "";
-                                            long nameFile = nrva > 0 ? MapRva(nrva, numSections, va, vs, rs, rp) : -1;
-                                            e.NameFileOffset = nameFile;
-                                            e.NameFileOffsetHex = Hex8(nameFile);
-                                            entries.Add(e);
-                                            if (entries.Count >= 1024) break;
-                                            if (lower == "d3d9.dll") d3d9Imports.Add(fn);
-                                            else if (lower == "d3d11.dll") d3d11Imports.Add(fn);
-                                            else if (lower == "dxgi.dll") dxgiImports.Add(fn);
+                                            if (loaderDll && !ordinal && (fn.StartsWith("LoadLibrary", StringComparison.OrdinalIgnoreCase) ||
+                                                fn.Equals("GetProcAddress", StringComparison.OrdinalIgnoreCase)))
+                                            {
+                                                if (dynamicLoaderSeen.Add(fn)) dynamicLoaderImports.Add(fn);
+                                            }
+                                            if (relevant)
+                                            {
+                                                if (entries.Count >= 1024) break;
+                                                long iatLong = (long)ft + (long)idx * step;
+                                                if (iatLong > 0xFFFFFFFFL) break;
+                                                uint iatRva = (uint)iatLong;
+                                                long iatFile = MapRva(iatRva, numSections, va, vs, rs, rp);
+                                                ClayPotatoImportEntry e = new ClayPotatoImportEntry();
+                                                e.Dll = lower;
+                                                e.Function = fn;
+                                                e.IsOrdinal = ordinal;
+                                                e.IatRva = iatRva;
+                                                e.IatRvaHex = string.Format("0x{0:X8}", iatRva);
+                                                e.IatFileOffset = iatFile;
+                                                e.IatFileOffsetHex = Hex8(iatFile);
+                                                e.NameRva = nrva;
+                                                e.NameRvaHex = nrva > 0 ? string.Format("0x{0:X8}", nrva) : "";
+                                                long nameFile = nrva > 0 ? MapRva(nrva, numSections, va, vs, rs, rp) : -1;
+                                                e.NameFileOffset = nameFile;
+                                                e.NameFileOffsetHex = Hex8(nameFile);
+                                                entries.Add(e);
+                                                if (lower == "d3d9.dll") d3d9Imports.Add(fn);
+                                                else if (lower == "d3d11.dll") d3d11Imports.Add(fn);
+                                                else if (lower == "dxgi.dll") dxgiImports.Add(fn);
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+
+                    try
+                    {
+                        bool dynamicTruncated = false;
+                        ScanDynamicD3D11Strings(fs, dynamicD3D11Strings, dynamicD3D11EntryPoints, out dynamicTruncated);
+                        res.DynamicStringScanTruncated = dynamicTruncated;
+                    }
+                    catch { }
 
                     try
                     {
@@ -351,11 +441,24 @@ namespace RigKit
                 List<string> apiList = new List<string>();
                 string[] apiOrder = new string[] { "DX9", "DX10", "DX11", "DX12" };
                 for (int i = 0; i < apiOrder.Length; i++) if (apis.Contains(apiOrder[i])) apiList.Add(apiOrder[i]);
+                bool hasLoadLibrary = false;
+                bool hasGetProcAddress = false;
+                for (int i = 0; i < dynamicLoaderImports.Count; i++)
+                {
+                    if (dynamicLoaderImports[i].StartsWith("LoadLibrary", StringComparison.OrdinalIgnoreCase)) hasLoadLibrary = true;
+                    if (dynamicLoaderImports[i].Equals("GetProcAddress", StringComparison.OrdinalIgnoreCase)) hasGetProcAddress = true;
+                }
+                res.DynamicD3D11LoadHint = res.Is64Bit && !staticallyImportsD3D11 &&
+                    dynamicD3D11Strings.Count > 0 && dynamicD3D11EntryPoints.Count > 0 &&
+                    hasLoadLibrary && hasGetProcAddress;
                 res.ImportedDlls = importedList.ToArray();
                 res.DetectedApis = apiList.ToArray();
                 res.D3D9Imports = d3d9Imports.ToArray();
                 res.D3D11Imports = d3d11Imports.ToArray();
                 res.DxgiImports = dxgiImports.ToArray();
+                res.DynamicLoaderImports = dynamicLoaderImports.ToArray();
+                res.DynamicD3D11Strings = dynamicD3D11Strings.ToArray();
+                res.DynamicD3D11EntryPoints = dynamicD3D11EntryPoints.ToArray();
                 res.ImportEntries = entries.ToArray();
                 res.Sections = sections.ToArray();
             }

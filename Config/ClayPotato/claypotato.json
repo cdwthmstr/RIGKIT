@@ -143,6 +143,7 @@
     "restoreToken": "RESTORE",
     "overwriteToken": "OVERWRITE",
     "biasToken": "BIAS",
+    "dynamicOptInToken": "D3D11",
     "maxConfigScanDirectories": 350,
     "maxSignatureMatchesPerPattern": 8
   }

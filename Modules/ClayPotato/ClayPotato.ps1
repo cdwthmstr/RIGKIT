@@ -204,7 +204,9 @@ function Get-ClayPotatoPeInfo {
         return [pscustomobject][ordered]@{
             isPe = $false; is64Bit = $false; architecture = ''; machine = ''; sha256 = ''
             fileSize = [int64]0; error = 'No path supplied.'; importedDlls = @(); apis = @()
-            d3d9Imports = @(); d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
+            d3d9Imports = @(); d3d11Imports = @(); dxgiImports = @()
+            dynamicD3D11LoadHint = $false; dynamicLoaderImports = @(); dynamicD3D11Strings = @(); dynamicD3D11EntryPoints = @()
+            dynamicStringScanTruncated = $false; importEntries = @(); sections = @()
         }
     }
     $full = Get-ClayPotatoNormalizedPath -Path $Path
@@ -212,7 +214,9 @@ function Get-ClayPotatoPeInfo {
         return [pscustomobject][ordered]@{
             isPe = $false; is64Bit = $false; architecture = ''; machine = ''; sha256 = ''
             fileSize = [int64]0; error = 'File not found.'; importedDlls = @(); apis = @()
-            d3d9Imports = @(); d3d11Imports = @(); dxgiImports = @(); importEntries = @(); sections = @()
+            d3d9Imports = @(); d3d11Imports = @(); dxgiImports = @()
+            dynamicD3D11LoadHint = $false; dynamicLoaderImports = @(); dynamicD3D11Strings = @(); dynamicD3D11EntryPoints = @()
+            dynamicStringScanTruncated = $false; importEntries = @(); sections = @()
         }
     }
     $fi = Get-Item -LiteralPath $full -ErrorAction SilentlyContinue
@@ -266,6 +270,11 @@ function Get-ClayPotatoPeInfo {
         d3d9Imports = @($raw.D3D9Imports)
         d3d11Imports = @($raw.D3D11Imports)
         dxgiImports = @($raw.DxgiImports)
+        dynamicD3D11LoadHint = [bool]$raw.DynamicD3D11LoadHint
+        dynamicLoaderImports = @($raw.DynamicLoaderImports)
+        dynamicD3D11Strings = @($raw.DynamicD3D11Strings)
+        dynamicD3D11EntryPoints = @($raw.DynamicD3D11EntryPoints)
+        dynamicStringScanTruncated = [bool]$raw.DynamicStringScanTruncated
         importEntries = @($importEntries)
         sections = @($sections)
     }
@@ -600,7 +609,7 @@ function Get-ClayPotatoConfigDiscovery {
 # Feature availability report
 # ==============================================================================
 function Get-ClayPotatoFeatureReport {
-    param($Candidate, $Config = $null, [object[]]$Catalog = @())
+    param($Candidate, $Config = $null, [object[]]$Catalog = @(), [switch]$AllowDynamicD3D11)
     if (-not $Config) { $Config = Get-ClayPotatoConfig }
     if (@($Catalog).Count -eq 0) { $Catalog = Get-ClayPotatoSignatureCatalog }
     $proxyTest = Test-ClayPotatoProxyPackage -Config $Config -Api 'D3D11'
@@ -625,15 +634,30 @@ function Get-ClayPotatoFeatureReport {
     $dx9Detected = [bool](($apis -contains 'DX9') -or ($d3d9Imports.Count -gt 0))
     $dx11Supported = [bool]($dx11Detected -and $d3d11Imports.Count -gt 0 -and $unsupported11.Count -eq 0)
     $dx9Supported = [bool]($dx9Detected -and $d3d9Imports.Count -gt 0 -and $unsupported9.Count -eq 0)
+    $dynamicLoaderImports = if ($Candidate.PSObject.Properties['dynamicLoaderImports']) { @($Candidate.dynamicLoaderImports | Where-Object { $_ }) } else { @() }
+    $dynamicDllStrings = if ($Candidate.PSObject.Properties['dynamicD3D11Strings']) { @($Candidate.dynamicD3D11Strings | Where-Object { $_ }) } else { @() }
+    $dynamicEntryPoints = if ($Candidate.PSObject.Properties['dynamicD3D11EntryPoints']) { @($Candidate.dynamicD3D11EntryPoints | Where-Object { $_ }) } else { @() }
+    $dynamicTruncated = [bool]($Candidate.PSObject.Properties['dynamicStringScanTruncated'] -and [bool]$Candidate.dynamicStringScanTruncated)
+    $dynamicHintRaw = [bool]($Candidate.PSObject.Properties['dynamicD3D11LoadHint'] -and [bool]$Candidate.dynamicD3D11LoadHint)
+    $dynamicHint = [bool]($dynamicHintRaw -and [string]$Candidate.architecture -eq 'x64' -and $d3d11Imports.Count -eq 0)
+    $dynamicOptInAvailable = [bool]$dynamicHint
+    $dynamicOptInUsed = [bool]($AllowDynamicD3D11 -and $dynamicOptInAvailable -and -not $dx11Supported -and [string]$Candidate.architecture -eq 'x64')
+    $dx11StaticSupported = [bool]$dx11Supported
+    $dx11EffectiveSupported = [bool]($dx11Supported -or $dynamicOptInUsed)
     $requiredApis = @()
     if ($dx9Supported) { $requiredApis += 'DX9' }
-    if ($dx11Supported) { $requiredApis += 'DX11' }
+    if ($dx11EffectiveSupported) { $requiredApis += 'DX11' }
     $clayBlockers = New-Object System.Collections.Generic.List[string]
     $clayWarnings = New-Object System.Collections.Generic.List[string]
     if ([string]$Candidate.architecture -ne 'x64') {
         $clayBlockers.Add("Proxy supports x64 executables only; detected architecture is '$($Candidate.architecture)'.")
     }
-    if (-not $dx11Supported -and -not $dx9Supported) {
+    if ($dynamicOptInUsed) {
+        $clayWarnings.Add('Dynamic D3D11 load hint selected by explicit opt-in (d3d11.dll + D3D11CreateDevice strings with LoadLibrary/GetProcAddress imports). This is heuristic only: runtime loading may still fail, and the unsigned local d3d11.dll proxy may be rejected by anti-cheat or online game policies.')
+    } elseif ($dynamicHint) {
+        $clayWarnings.Add('Dynamic D3D11 load hint detected (d3d11.dll + D3D11CreateDevice strings with LoadLibrary/GetProcAddress imports). This is heuristic only and never automatic; D3D11 proxy install requires explicit opt-in and may still fail or be rejected by anti-cheat or online game policies.')
+    }
+    if (-not $dx11EffectiveSupported -and -not $dx9Supported) {
         $apiBlockerAdded = $false
         if ($dx11Detected) {
             if ($d3d11Imports.Count -eq 0) {
@@ -653,7 +677,11 @@ function Get-ClayPotatoFeatureReport {
                 $apiBlockerAdded = $true
             }
         }
-        if (-not $dx11Detected -and -not $dx9Detected) {
+        if ($dynamicHint -and -not $dynamicOptInUsed) {
+            $clayBlockers.Add('No static d3d11.dll imports were detected. Dynamic D3D11 loading was inferred from d3d11.dll and D3D11CreateDevice strings plus LoadLibrary/GetProcAddress imports; the D3D11 proxy is opt-in only and may still fail or be rejected by anti-cheat or online services.')
+            $apiBlockerAdded = $true
+        }
+        if (-not $dx11Detected -and -not $dx9Detected -and -not $dynamicHint) {
             $clayBlockers.Add('Direct3D 9 or Direct3D 11 was not detected in the PE import table.')
             $apiBlockerAdded = $true
         }
@@ -682,6 +710,7 @@ function Get-ClayPotatoFeatureReport {
     foreach ($apiName in @($requiredApis)) {
         $info = if ($apiName -eq 'DX9') { $proxy9Test.info } else { $proxyTest.info }
         $section = if ($apiName -eq 'DX9') { $Config.proxy9 } else { $Config.proxy }
+        $isDynamicProxy = [bool]($apiName -eq 'DX11' -and $dynamicOptInUsed)
         $requiredProxies += [pscustomobject][ordered]@{
             api = $apiName
             proxyKey = [string]$info.proxyKey
@@ -699,6 +728,8 @@ function Get-ClayPotatoFeatureReport {
             nativeClampMin = [decimal]$section.nativeClampMin
             nativeClampMax = [decimal]$section.nativeClampMax
             exports = @($section.exports)
+            dynamicOptIn = $isDynamicProxy
+            detection = if ($isDynamicProxy) { 'dynamic-opt-in' } else { 'static' }
         }
     }
     $unsupported = @($unsupported11 + $unsupported9)
@@ -744,13 +775,30 @@ function Get-ClayPotatoFeatureReport {
             }
             DX11 = [pscustomobject][ordered]@{
                 detected = $dx11Detected
-                supported = $dx11Supported
+                supported = $dx11EffectiveSupported
+                staticSupported = $dx11StaticSupported
                 required = [bool]($requiredApis -contains 'DX11')
                 imports = @($d3d11Imports)
                 unsupportedImports = @($unsupported11)
+                dynamicHintDetected = $dynamicHint
+                dynamicOptInAvailable = $dynamicOptInAvailable
+                dynamicOptInUsed = $dynamicOptInUsed
             }
         }
-        note = 'Static DX9/DX11 import detection only. No live game memory is read or patched; sampler bias is applied inside the local proxy DLL(s).'
+        dynamicD3D11Hint = $dynamicHint
+        dynamicD3D11OptInAvailable = $dynamicOptInAvailable
+        dynamicD3D11OptInUsed = $dynamicOptInUsed
+        dynamicD3D11 = [pscustomobject][ordered]@{
+            detected = [bool]$dynamicHint
+            optInAvailable = [bool]$dynamicOptInAvailable
+            optInUsed = [bool]$dynamicOptInUsed
+            loaderImports = @($dynamicLoaderImports)
+            dllStrings = @($dynamicDllStrings)
+            entryPoints = @($dynamicEntryPoints)
+            scanTruncated = [bool]$dynamicTruncated
+            note = 'Heuristic only: d3d11.dll and D3D11CreateDevice strings plus LoadLibrary/GetProcAddress imports. Explicit opt-in is required; dynamic loading may still fail and unsigned proxies may be rejected by anti-cheat or online policies.'
+        }
+        note = 'Static DX9/DX11 import detection plus opt-in dynamic D3D11 load hints. No live game memory is read or patched; sampler bias is applied inside the local proxy DLL(s).'
     }
 
     $noGrassBlockers = New-Object System.Collections.Generic.List[string]
@@ -852,6 +900,11 @@ function New-ClayPotatoGameCandidate {
         d3d9Imports = @($pe.d3d9Imports)
         d3d11Imports = @($pe.d3d11Imports)
         dxgiImports = @($pe.dxgiImports)
+        dynamicD3D11LoadHint = [bool]$pe.dynamicD3D11LoadHint
+        dynamicLoaderImports = @($pe.dynamicLoaderImports)
+        dynamicD3D11Strings = @($pe.dynamicD3D11Strings)
+        dynamicD3D11EntryPoints = @($pe.dynamicD3D11EntryPoints)
+        dynamicStringScanTruncated = [bool]$pe.dynamicStringScanTruncated
         importedDlls = @($pe.importedDlls)
         importEntries = @($pe.importEntries)
         sections = @($pe.sections)
@@ -942,6 +995,7 @@ function Select-ClayPotatoBestPeCandidate {
         $rank = 4
         if ($apis -contains 'DX11' -and $c.pe.architecture -eq 'x64') { $rank = 0 }
         elseif ($apis -contains 'DX11') { $rank = 1 }
+        elseif ($c.pe.dynamicD3D11LoadHint -and $c.pe.architecture -eq 'x64') { $rank = 1 }
         elseif (@($apis | Where-Object { $_ -in @('DX9', 'DX10') }).Count -gt 0) { $rank = 2 }
         elseif ($apis -contains 'DX12') { $rank = 3 }
         $exeName = [System.IO.Path]::GetFileName([string]$c.exePath)
@@ -986,7 +1040,7 @@ function Get-ClayPotatoBestPeCandidateInFolder {
         $inspected++
         $pe = Get-ClayPotatoPeInfo -Path $file
         if (-not $pe.isPe) { continue }
-        if (@($pe.apis).Count -eq 0) { continue }
+        if (@($pe.apis).Count -eq 0 -and -not $pe.dynamicD3D11LoadHint) { continue }
         $peCandidates.Add([pscustomobject]@{ exePath = [string]$file; pe = $pe; source = $Source })
     }
     $best = Select-ClayPotatoBestPeCandidate -Candidates @($peCandidates.ToArray())
@@ -1032,7 +1086,7 @@ function Get-ClayPotatoManualScan {
     if (Test-Path -LiteralPath $full -PathType Leaf) {
         if ($full -notmatch '\.exe$') { throw 'Manual target must be an .exe file or a folder.' }
         $pe = Get-ClayPotatoPeInfo -Path $full
-        if ($pe.isPe -and @($pe.apis).Count -gt 0) {
+        if ($pe.isPe -and (@($pe.apis).Count -gt 0 -or $pe.dynamicD3D11LoadHint)) {
             $cand = New-ClayPotatoGameCandidate -ExePath $full -Source 'Manual'
             return New-ClayPotatoScanReport -Games @($cand) -Warnings @($warnings.ToArray()) -SourcesUsed @('Manual') -RequestedPath $full
         }
@@ -1138,7 +1192,7 @@ function Get-ClayPotatoGameScan {
     foreach ($item in $exePaths) {
         $pe = Get-ClayPotatoPeInfo -Path ([string]$item.exePath)
         if (-not $pe.isPe) { continue }
-        if (@($pe.apis).Count -eq 0) { continue }
+        if (@($pe.apis).Count -eq 0 -and -not $pe.dynamicD3D11LoadHint) { continue }
         $peCandidates.Add([pscustomobject]@{ exePath = [string]$item.exePath; pe = $pe; source = [string]$item.source })
     }
 
@@ -1194,6 +1248,21 @@ function Format-ClayPotatoGameScanReport {
         $proxyDesc = @($clay.requiredProxies | ForEach-Object { "$($_.api) $($_.fileName) v$($_.version) vtable[$($_.vtableIndex)]" }) -join ', '
         if (-not $proxyDesc) { $proxyDesc = 'no supported proxy selected' }
         $lines.Add("  Full Clay Potato $clayTag | bias 0.00 to +$([string]$clay.biasMax) | $proxyDesc")
+        if ($clay.PSObject.Properties['dynamicD3D11Hint'] -and [bool]$clay.dynamicD3D11Hint) {
+            $dynOptUsed = [bool]($clay.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$clay.dynamicD3D11OptInUsed)
+            if ($dynOptUsed) {
+                $lines.Add('    D3D11 dynamic hint: OPTED IN (experimental d3d11.dll proxy; heuristic only)')
+            } else {
+                $lines.Add('    D3D11 dynamic hint: DETECTED, OPT-IN REQUIRED (heuristic only; never automatic)')
+            }
+            $dynInfo = $clay.dynamicD3D11
+            $evidence = @()
+            if ($dynInfo -and @($dynInfo.dllStrings).Count -gt 0) { $evidence += @($dynInfo.dllStrings) }
+            if ($dynInfo -and @($dynInfo.entryPoints).Count -gt 0) { $evidence += @($dynInfo.entryPoints) }
+            if ($dynInfo -and @($dynInfo.loaderImports).Count -gt 0) { $evidence += @($dynInfo.loaderImports) }
+            if ($evidence.Count -gt 0) { $lines.Add("    Evidence: $($evidence -join ', ')") }
+            if ($dynInfo -and $dynInfo.scanTruncated) { $lines.Add('    Note: string scan was bounded/truncated (large file).') }
+        }
         if ($clay.available) {
             if (@($clay.detectedImports).Count -gt 0) {
                 $lines.Add("    D3D11 imports: $(@($clay.detectedImports) -join ', ')")
@@ -1461,7 +1530,8 @@ function New-ClayPotatoInstallPlan {
     param(
         $Game,
         [object]$Bias = 0,
-        [switch]$IncludeNoGrass
+        [switch]$IncludeNoGrass,
+        [switch]$AllowDynamicD3D11
     )
     if (-not $Game -or -not $Game.PSObject.Properties['exePath'] -or [string]::IsNullOrWhiteSpace([string]$Game.exePath)) {
         throw 'A game target is required.'
@@ -1474,7 +1544,7 @@ function New-ClayPotatoInstallPlan {
     $biasValue = ConvertTo-ClayPotatoBiasValue -Value $Bias
     $biasText = Format-ClayPotatoBiasValue -Value $biasValue
 
-    $features = Get-ClayPotatoFeatureReport -Candidate $Game -Config $cfg
+    $features = Get-ClayPotatoFeatureReport -Candidate $Game -Config $cfg -AllowDynamicD3D11:$AllowDynamicD3D11
     $clay = $features.clayPotato
     $ng = $features.noGrass
     $blockers = New-Object System.Collections.Generic.List[string]
@@ -1516,6 +1586,8 @@ function New-ClayPotatoInstallPlan {
             vtableIndex = [int]$rp.vtableIndex
             sourcePath = [string]$rp.path
             expectedSha256 = [string]$rp.expectedSha256
+            dynamicOptIn = [bool]($rp.PSObject.Properties['dynamicOptIn'] -and [bool]$rp.dynamicOptIn)
+            detection = if ($rp.PSObject.Properties['detection'] -and $rp.detection) { [string]$rp.detection } else { 'static' }
             content = ''
             destinationPath = (Join-Path $targetDir $proxyFileName)
         })
@@ -1664,6 +1736,10 @@ function New-ClayPotatoInstallPlan {
         requestedNoGrass = [bool]$noGrassRequested
         noGrassSkipped = [bool]$noGrassSkipped
         noGrassSkipReasons = @($noGrassSkipReasons.ToArray())
+        dynamicD3D11Hint = [bool]$clay.dynamicD3D11Hint
+        dynamicD3D11OptInAvailable = [bool]$clay.dynamicD3D11OptInAvailable
+        dynamicD3D11OptInUsed = [bool]$clay.dynamicD3D11OptInUsed
+        dynamicD3D11 = $clay.dynamicD3D11
         featureReport = $features
         proxy = $proxyInfo
         proxies = @($clay.requiredProxies)
@@ -1687,9 +1763,19 @@ function Format-ClayPotatoInstallPlan {
     $lines.Add('RIGKIT Clay Potato Lab - Install Preview (read-only)')
     $lines.Add("Game: $($Plan.gameName) [$($Plan.architecture)]")
     $lines.Add("Target: $($Plan.targetExe)")
-    $proxyParts = @($Plan.proxies | ForEach-Object { "$($_.api) $($_.fileName) vtable[$($_.vtableIndex)]" }) -join ', '
+    $proxyParts = @($Plan.proxies | ForEach-Object {
+        $suffix = if ($_.PSObject.Properties['dynamicOptIn'] -and [bool]$_.dynamicOptIn) { ' (dynamic opt-in)' } else { '' }
+        "$($_.api) $($_.fileName) vtable[$($_.vtableIndex)]$suffix"
+    }) -join ', '
     if (-not $proxyParts) { $proxyParts = "no supported proxy selected" }
     $lines.Add("Texture bias: +$($Plan.bias) (local proxy: $proxyParts)")
+    $dynUsed = [bool]($Plan.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$Plan.dynamicD3D11OptInUsed)
+    $dynAvail = [bool]($Plan.PSObject.Properties['dynamicD3D11OptInAvailable'] -and [bool]$Plan.dynamicD3D11OptInAvailable)
+    if ($dynUsed) {
+        $lines.Add('D3D11 dynamic hint: OPTED IN (experimental d3d11.dll proxy; heuristic only, may still fail or be rejected by anti-cheat/online services)')
+    } elseif ($dynAvail) {
+        $lines.Add('D3D11 dynamic hint: DETECTED, OPT-IN REQUIRED (heuristic only; d3d11.dll proxy is never added automatically)')
+    }
     $ngState = if ($Plan.includeNoGrass) { 'ON (plaintext Engine.ini block)' } elseif ($Plan.PSObject.Properties['noGrassSkipped'] -and $Plan.noGrassSkipped) { 'SKIPPED (requested ON; clay-only fallback, no config edit)' } else { 'OFF' }
     $lines.Add("No Grass / Vegetation: $ngState")
     $lines.Add('')
@@ -1744,6 +1830,7 @@ function Invoke-ClayPotatoInstall {
         ok = $false
         error = ''
         manifestPath = ''
+        gameName = ''
         targetExe = ''
         targetDir = ''
         bias = ''
@@ -1751,6 +1838,8 @@ function Invoke-ClayPotatoInstall {
         requestedNoGrass = $false
         noGrassSkipped = $false
         noGrassSkipReasons = @()
+        dynamicD3D11Hint = $false
+        dynamicD3D11OptInUsed = $false
         filesWritten = 0
         configEdited = $false
         backedUp = 0
@@ -1770,15 +1859,19 @@ function Invoke-ClayPotatoInstall {
         }
         $planRequestedNoGrass = if ($Plan.PSObject.Properties['requestedNoGrass']) { [bool]$Plan.requestedNoGrass } else { [bool]$Plan.includeNoGrass }
         $planSkipReasons = if ($Plan.PSObject.Properties['noGrassSkipReasons']) { @($Plan.noGrassSkipReasons) } else { @() }
+        $planDynamicOptIn = [bool]($Plan.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$Plan.dynamicD3D11OptInUsed)
         $freshCand = New-ClayPotatoGameCandidate -ExePath ([string]$Plan.targetExe) -Source 'PlanRevalidate'
         if (-not $freshCand) { throw 'Install refused: could not re-validate the selected game executable.' }
-        $fresh = New-ClayPotatoInstallPlan -Game $freshCand -Bias ([string]$Plan.bias) -IncludeNoGrass:([bool]$Plan.includeNoGrass)
+        $fresh = New-ClayPotatoInstallPlan -Game $freshCand -Bias ([string]$Plan.bias) -IncludeNoGrass:([bool]$Plan.includeNoGrass) -AllowDynamicD3D11:$planDynamicOptIn
+        $report.gameName = [string]$fresh.gameName
         $report.targetExe = [string]$fresh.targetExe
         $report.targetDir = [string]$fresh.targetDir
         $report.bias = [string]$fresh.bias
         $report.includeNoGrass = [bool]$fresh.includeNoGrass
         $report.requestedNoGrass = [bool]$planRequestedNoGrass
         $report.noGrassSkipped = [bool]($planRequestedNoGrass -and -not $fresh.includeNoGrass)
+        $report.dynamicD3D11Hint = [bool]$fresh.dynamicD3D11Hint
+        $report.dynamicD3D11OptInUsed = [bool]$fresh.dynamicD3D11OptInUsed
         if ($report.noGrassSkipped) {
             $freshSkipReasons = if ($fresh.PSObject.Properties['noGrassSkipReasons']) { @($fresh.noGrassSkipReasons | Where-Object { $_ }) } else { @() }
             $plannedSkipReasons = @($planSkipReasons | Where-Object { $_ })
@@ -1936,12 +2029,16 @@ function Invoke-ClayPotatoInstall {
             $apiLabel = if ($rf.PSObject.Properties['api']) { [string]$rf.api } else { '' }
             $versionLabel = if ($rf.PSObject.Properties['version']) { [string]$rf.version } else { '' }
             $vtLabel = if ($rf.PSObject.Properties['vtableIndex']) { [int]$rf.vtableIndex } else { 0 }
+            $isDynamicMeta = [bool]($rf.PSObject.Properties['dynamicOptIn'] -and [bool]$rf.dynamicOptIn)
+            $detectionLabel = if ($rf.PSObject.Properties['detection'] -and $rf.detection) { [string]$rf.detection } elseif ($isDynamicMeta) { 'dynamic-opt-in' } else { 'static' }
             $proxyMetaList.Add([pscustomobject][ordered]@{
                 name = [string]$rf.name
                 api = $apiLabel
                 version = $versionLabel
                 vtableIndex = $vtLabel
                 sha256 = [string]$rf.expectedSha256
+                dynamicOptIn = $isDynamicMeta
+                detection = $detectionLabel
             })
         }
         $primaryProxy = $null
@@ -1965,6 +2062,8 @@ function Invoke-ClayPotatoInstall {
             requestedNoGrass = [bool]$planRequestedNoGrass
             noGrassSkipped = [bool]$report.noGrassSkipped
             noGrassSkipReasons = @($manifestSkipReasons)
+            dynamicD3D11Hint = [bool]$fresh.dynamicD3D11Hint
+            dynamicD3D11OptInUsed = [bool]$fresh.dynamicD3D11OptInUsed
             noGrassMarkers = @{
                 start = [string]$cfg.noGrass.markerStart
                 end = [string]$cfg.noGrass.markerEnd
@@ -1983,7 +2082,7 @@ function Invoke-ClayPotatoInstall {
         $report.ok = $true
         $report.manifestPath = $manifestPath
         $report.results = @($resultList.ToArray())
-        Write-ClayPotatoLog "Installed Clay Potato proxy bias=+$($fresh.bias) noGrass=$($fresh.includeNoGrass) requestedNoGrass=$planRequestedNoGrass skippedNoGrass=$($report.noGrassSkipped) into $($fresh.targetDir) for $($fresh.gameName); manifest $manifestPath; files=$($fileEntries.Count); configEdits=$($configEntries.Count); backedUp=$($report.backedUp)"
+        Write-ClayPotatoLog "Installed Clay Potato proxy bias=+$($fresh.bias) noGrass=$($fresh.includeNoGrass) requestedNoGrass=$planRequestedNoGrass skippedNoGrass=$($report.noGrassSkipped) dynamicD3D11OptIn=$($fresh.dynamicD3D11OptInUsed) into $($fresh.targetDir) for $($fresh.gameName); manifest $manifestPath; files=$($fileEntries.Count); configEdits=$($configEntries.Count); backedUp=$($report.backedUp)"
         return [pscustomobject]$report
     } catch {
         $err = $_.Exception.Message
@@ -2178,6 +2277,9 @@ function Get-ClayPotatoRestorePreview {
     if ($m.PSObject.Properties['proxies'] -and @($m.proxies).Count -gt 0) {
         $lines.Add("Proxies: $(@($m.proxies | ForEach-Object { "$($_.name) ($($_.api))" }) -join ', ')")
     }
+    if ($m.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$m.dynamicD3D11OptInUsed) {
+        $lines.Add('D3D11 detection: dynamic opt-in (experimental d3d11.dll proxy; heuristic only)')
+    }
     if ($m.PSObject.Properties['uninstalled'] -and [bool]$m.uninstalled) {
         $lines.Add('Status: this manifest is already marked as uninstalled.')
     }
@@ -2209,6 +2311,7 @@ function Invoke-ClayPotatoRestore {
         ok = $false
         error = ''
         manifestPath = $ManifestPath
+        gameName = ''
         targetExe = ''
         targetDir = ''
         removed = 0
@@ -2238,6 +2341,7 @@ function Invoke-ClayPotatoRestore {
         }
         $targetDir = [string]$m.targetDir
         $targetExe = if ($m.PSObject.Properties['targetExe']) { [string]$m.targetExe } else { '' }
+        $report.gameName = if ($m.PSObject.Properties['gameName']) { [string]$m.gameName } else { '' }
         $report.targetDir = $targetDir
         $report.targetExe = $targetExe
         if (-not (Test-ClayPotatoSafeGameDir -Directory $targetDir)) {
@@ -2497,6 +2601,9 @@ function Get-ClayPotatoBiasChangePreview {
     $lines.Add("Game: $($preview.gameName)")
     $lines.Add("Target: $($preview.targetDir)")
     if ($proxyNames.Count -gt 0) { $lines.Add("Proxies: $($proxyNames -join ', ')") }
+    if ($m.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$m.dynamicD3D11OptInUsed) {
+        $lines.Add('D3D11 detection: dynamic opt-in (experimental d3d11.dll proxy; heuristic only)')
+    }
     $lines.Add("Texture bias: +$oldBiasText -> +$newBiasText")
     $lines.Add("File to update: $iniFileName only. Proxy DLLs and Engine.ini stay untouched.")
 
@@ -2675,6 +2782,7 @@ function Invoke-ClayPotatoBiasChange {
             throw
         }
         $report.ok = $true
+        $report.gameName = if ($m.PSObject.Properties['gameName']) { [string]$m.gameName } else { [string]$report.gameName }
         $report.oldIniSha256 = $oldIniSha
         $report.newIniSha256 = $newHash
         $report.updatedAt = $now
@@ -2720,6 +2828,341 @@ function Get-ClayPotatoShortText {
 function Write-ClayPotatoLines {
     param([object[]]$Lines)
     foreach ($line in @($Lines)) { Write-Host "  $line" }
+}
+
+function Get-ClayPotatoDynamicOptInToken {
+    param($Config = $null)
+    if (-not $Config) {
+        try { $Config = Get-ClayPotatoConfig } catch { $Config = $null }
+    }
+    if ($Config -and $Config.PSObject.Properties['safety'] -and $Config.safety -and
+        $Config.safety.PSObject.Properties['dynamicOptInToken'] -and $Config.safety.dynamicOptInToken) {
+        return [string]$Config.safety.dynamicOptInToken
+    }
+    return 'D3D11'
+}
+
+function Test-ClayPotatoInteractiveColor {
+    if (-not [string]::IsNullOrEmpty([string]$env:NO_COLOR)) { return $false }
+    if ([string]$env:TERM -ieq 'dumb') { return $false }
+    try { if ([Console]::IsOutputRedirected) { return $false } } catch { }
+    try {
+        if ($Host -and $Host.Name -and ([string]$Host.Name -eq 'ServerRemoteHost')) { return $false }
+    } catch { }
+    return $true
+}
+
+function Get-ClayPotatoUiPalette {
+    param([switch]$Color)
+    $pal = [ordered]@{
+        Reset = ''; Red = ''; Yellow = ''; Cyan = ''; Green = ''
+        Purple = ''; White = ''; Gray = ''; Silver = ''; Bold = ''
+    }
+    if ($Color) {
+        $esc = [char]27
+        $map = [ordered]@{
+            Reset = @('rst', "$esc[0m")
+            Red = @('red', "$esc[38;2;255;69;58m")
+            Yellow = @('yel', "$esc[38;2;255;214;10m")
+            Cyan = @('cyn', "$esc[38;2;90;200;250m")
+            Green = @('grn', "$esc[38;2;52;199;89m")
+            Purple = @('pur', "$esc[38;2;191;90;242m")
+            White = @('wht', "$esc[38;2;242;244;248m")
+            Gray = @('gry', "$esc[38;2;130;138;150m")
+            Silver = @('slv', "$esc[38;2;185;192;204m")
+        }
+        foreach ($key in @($map.Keys)) {
+            $varName = [string]$map[$key][0]
+            $fallback = [string]$map[$key][1]
+            $found = Get-Variable -Name $varName -Scope Script -ErrorAction SilentlyContinue
+            if (-not $found) { $found = Get-Variable -Name $varName -ErrorAction SilentlyContinue }
+            if ($found -and $null -ne $found.Value -and [string]$found.Value) {
+                $pal[$key] = [string]$found.Value
+            } else {
+                $pal[$key] = $fallback
+            }
+        }
+        $pal.Bold = "$esc[1m"
+    }
+    return [pscustomobject]$pal
+}
+
+function Add-ClayPotatoCardTop {
+    param($Lines, $P, [string]$Title, [string]$Badge, [string]$BadgeColor)
+    if (-not $BadgeColor) { $BadgeColor = $P.White }
+    $Lines.Add("  $($P.Gray)+------------------------------------------------------------$($P.Reset)")
+    $Lines.Add("  $($P.Gray)|$($P.Reset) $BadgeColor$($P.Bold)$Badge$($P.Reset) $($P.White)$Title$($P.Reset)")
+}
+
+function Add-ClayPotatoCardRow {
+    param($Lines, $P, [string]$Label, [string]$Value, [string]$ValueColor = '')
+    if (-not $ValueColor) { $ValueColor = $P.White }
+    if ($null -eq $Value) { $Value = '' }
+    $Lines.Add("  $($P.Gray)|$($P.Reset) $($P.Gray)$($Label.PadRight(11))$($P.Reset) $ValueColor$Value$($P.Reset)")
+}
+
+function Add-ClayPotatoCardBottom {
+    param($Lines, $P, [string]$Note = '')
+    $Lines.Add("  $($P.Gray)+------------------------------------------------------------$($P.Reset)")
+    if ($Note) { $Lines.Add("  $($P.Silver)$Note$($P.Reset)") }
+}
+
+function Format-ClayPotatoInstallPreviewCard {
+    param($Plan, [switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Plan) { return @('No Clay Potato install plan available.') }
+    $dynUsed = [bool]($Plan.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$Plan.dynamicD3D11OptInUsed)
+    $dynAvail = [bool]($Plan.PSObject.Properties['dynamicD3D11OptInAvailable'] -and [bool]$Plan.dynamicD3D11OptInAvailable)
+    $blockers = @($Plan.blockers | Where-Object { $_ })
+    $warnings = @($Plan.warnings | Where-Object { $_ })
+    $proxies = @($Plan.proxies | Where-Object { $_ })
+    $proxyNames = @($proxies | ForEach-Object {
+        $nameText = [string]$_.fileName
+        if ($_.PSObject.Properties['dynamicOptIn'] -and [bool]$_.dynamicOptIn) { $nameText += ' (opt-in)' }
+        $nameText
+    }) -join ', '
+    if (-not $proxyNames) { $proxyNames = 'none' }
+    $fileNames = @($Plan.requiredFiles | ForEach-Object { [string]$_.name })
+    if ($Plan.configEdit) { $fileNames += [string]$Plan.configEdit.name }
+    $fileText = if ($fileNames.Count -gt 0) { $fileNames -join ', ' } else { 'none' }
+    $ngText = if ($Plan.includeNoGrass) { 'ON (plaintext Engine.ini)' } elseif ($Plan.PSObject.Properties['noGrassSkipped'] -and $Plan.noGrassSkipped) { 'SKIPPED (requested ON, clay-only)' } else { 'OFF' }
+    $conflicts = @($Plan.conflicts | Where-Object { $_ })
+    $badge = '[BLOCKED]'; $badgeColor = $p.Red
+    if ($Plan.canInstall) {
+        $badge = '[READY]'; $badgeColor = $p.Green
+    } elseif ($dynAvail -and -not $dynUsed) {
+        $badge = '[OPT-IN REQUIRED]'; $badgeColor = $p.Yellow
+    }
+    Add-ClayPotatoCardTop -Lines $lines -P $p -Title "INSTALL PREVIEW - $($Plan.gameName) [$($Plan.architecture)]" -Badge $badge -BadgeColor $badgeColor
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$Plan.targetDir) -ValueColor $p.Silver
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$($Plan.bias)    No Grass: $ngText") -ValueColor $p.Cyan
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Proxies' -Value $proxyNames -ValueColor $(if ($proxies.Count -gt 0) { $p.White } else { $p.Yellow })
+    if ($dynUsed) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'D3D11' -Value '[OPT-IN] Dynamic hint accepted; experimental d3d11.dll proxy included (may still fail / anti-cheat risk)' -ValueColor $p.Yellow
+    } elseif ($dynAvail) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'D3D11' -Value '[HINT] Dynamic load hint detected; d3d11.dll proxy OFF until explicit opt-in' -ValueColor $p.Yellow
+    }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Files' -Value $fileText -ValueColor $p.White
+    if ($conflicts.Count -gt 0) {
+        $conflictNames = @($conflicts | ForEach-Object { [string]$_.name }) -join ', '
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Conflicts' -Value "[OVERWRITE] $($conflicts.Count) existing file(s): $conflictNames" -ValueColor $p.Yellow
+    } else {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Conflicts' -Value '[NONE]' -ValueColor $p.Green
+    }
+    foreach ($b in @($blockers | Select-Object -First 3)) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$b$($p.Reset)")
+    }
+    if ($blockers.Count -gt 3) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.Silver)+$($blockers.Count - 3) more blocker(s)$($p.Reset)")
+    }
+    $shownWarnings = New-Object System.Collections.Generic.List[string]
+    foreach ($w in $warnings) {
+        if ($shownWarnings.Count -ge 2) { break }
+        $shownWarnings.Add([string]$w)
+    }
+    if ($Plan.PSObject.Properties['noGrassSkipped'] -and $Plan.noGrassSkipped) {
+        $skipReasons = if ($Plan.PSObject.Properties['noGrassSkipReasons']) { @($Plan.noGrassSkipReasons | Where-Object { $_ }) } else { @() }
+        $skipReason = if ($skipReasons.Count -gt 0) { Get-ClayPotatoShortText -Text ([string]$skipReasons[0]) -MaxLength 110 } else { 'clay-only fallback, no config edit' }
+        $shownWarnings.Add("No Grass skipped: $skipReason")
+    }
+    foreach ($w in $shownWarnings) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Yellow)[WARN]$($p.Reset) $($p.Silver)$w$($p.Reset)")
+    }
+    if ($warnings.Count -gt 2) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Gray)[INFO]$($p.Reset) $($p.Gray)$($warnings.Count) warning(s) total; key notes shown above$($p.Reset)")
+    }
+    $footer = 'Preview only - nothing written. '
+    if ($Plan.canInstall) {
+        if ($Plan.requiresOverwrite) { $footer += 'Install needs typed OVERWRITE then CLAY.' }
+        elseif ($dynAvail -and -not $dynUsed) { $footer += 'D3D11 proxy needs typed D3D11 opt-in; install needs typed CLAY.' }
+        else { $footer += 'Install needs typed CLAY.' }
+    } elseif ($dynAvail -and -not $dynUsed) {
+        $footer += 'Resolve blockers or opt in with typed D3D11.'
+    } else {
+        $footer += 'Resolve the blockers before installing.'
+    }
+    Add-ClayPotatoCardBottom -Lines $lines -P $p -Note $footer
+    return @($lines.ToArray())
+}
+
+function Format-ClayPotatoInstallResultCard {
+    param($Result, [switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Result) { return @('No Clay Potato install result available.') }
+    $ok = [bool]$Result.ok
+    $nameText = ''
+    if ($Result.PSObject.Properties['gameName'] -and $Result.gameName) { $nameText = [string]$Result.gameName }
+    elseif ($Result.PSObject.Properties['targetDir'] -and $Result.targetDir) { $nameText = Split-Path -Leaf ([string]$Result.targetDir) }
+    if (-not $nameText) { $nameText = 'Clay Potato' }
+    Add-ClayPotatoCardTop -Lines $lines -P $p -Title "INSTALL RESULT - $nameText" -Badge $(if ($ok) { '[INSTALLED]' } else { '[FAILED]' }) -BadgeColor $(if ($ok) { $p.Green } else { $p.Red })
+    if (-not $ok) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($Result.error)$($p.Reset)")
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Nothing was installed or changed.'
+        return @($lines.ToArray())
+    }
+    $ngText = if ($Result.includeNoGrass) { 'ON' } elseif ($Result.PSObject.Properties['noGrassSkipped'] -and $Result.noGrassSkipped) { 'SKIPPED (requested ON, clay-only)' } else { 'OFF' }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$Result.targetDir) -ValueColor $p.Silver
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$($Result.bias)    No Grass: $ngText") -ValueColor $p.Cyan
+    if ($Result.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$Result.dynamicD3D11OptInUsed) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'D3D11' -Value '[OPT-IN] experimental d3d11.dll proxy installed' -ValueColor $p.Yellow
+    }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Written' -Value "$($Result.filesWritten) file(s), $($Result.backedUp) backup(s)" -ValueColor $p.White
+    if ($Result.noGrassSkipped) {
+        $skipReasons = @($Result.noGrassSkipReasons | Where-Object { $_ })
+        $skipText = if ($skipReasons.Count -gt 0) { Get-ClayPotatoShortText -Text ([string]$skipReasons[0]) -MaxLength 120 } else { 'clay-only fallback, no config edit' }
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Note' -Value "[SKIPPED] No Grass: $skipText" -ValueColor $p.Yellow
+    }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Manifest' -Value ([string]$Result.manifestPath) -ValueColor $p.Silver
+    Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Next: close the game fully, then relaunch normally. Restore via [8] if anti-cheat or the game rejects the DLL.'
+    return @($lines.ToArray())
+}
+
+function Format-ClayPotatoRestorePreviewCard {
+    param($Preview, [switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Preview) { return @('No Clay Potato restore preview available.') }
+    if (-not $Preview.ok) {
+        Add-ClayPotatoCardTop -Lines $lines -P $p -Title 'RESTORE PREVIEW' -Badge '[BLOCKED]' -BadgeColor $p.Red
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($Preview.error)$($p.Reset)")
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Nothing was removed or restored.'
+        return @($lines.ToArray())
+    }
+    $m = $Preview.manifest
+    $gameName = if ($m -and $m.PSObject.Properties['gameName']) { [string]$m.gameName } else { '' }
+    $actions = @($Preview.actions | Where-Object { $_ })
+    $blockedActions = @($actions | Where-Object { $_.status -eq 'blocked' })
+    $isUninstalled = [bool]($m -and $m.PSObject.Properties['uninstalled'] -and [bool]$m.uninstalled)
+    $removeCount = @($actions | Where-Object { $_.status -eq 'remove' }).Count
+    $restoreCount = @($actions | Where-Object { $_.status -eq 'restore' }).Count
+    $skipCount = @($actions | Where-Object { $_.status -eq 'missing' -or $_.status -eq 'skip' }).Count
+    $badge = '[READY]'; $badgeColor = $p.Green
+    if ($isUninstalled) { $badge = '[ALREADY UNINSTALLED]'; $badgeColor = $p.Yellow }
+    elseif ($blockedActions.Count -gt 0) { $badge = '[BLOCKED]'; $badgeColor = $p.Red }
+    Add-ClayPotatoCardTop -Lines $lines -P $p -Title "RESTORE PREVIEW - $gameName" -Badge $badge -BadgeColor $badgeColor
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$m.targetDir) -ValueColor $p.Silver
+    $ngText = if ($m.includeNoGrass) { 'ON' } elseif ($m.PSObject.Properties['requestedNoGrass'] -and [bool]$m.requestedNoGrass) { 'OFF (requested ON, skipped)' } else { 'OFF' }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$([string]$m.bias)    No Grass: $ngText") -ValueColor $p.Cyan
+    $proxyNames = @()
+    if ($m.PSObject.Properties['proxies'] -and @($m.proxies).Count -gt 0) {
+        $proxyNames = @($m.proxies | ForEach-Object { "$([string]$_.name) ($([string]$_.api))" })
+    }
+    if ($proxyNames.Count -gt 0) { Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Proxies' -Value ($proxyNames -join ', ') -ValueColor $p.White }
+    if ($m.PSObject.Properties['dynamicD3D11OptInUsed'] -and [bool]$m.dynamicD3D11OptInUsed) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'D3D11' -Value '[OPT-IN] dynamic d3d11.dll proxy was installed' -ValueColor $p.Yellow
+    }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Actions' -Value "[REMOVE $removeCount] [RESTORE $restoreCount] [SKIP $skipCount] [BLOCKED $($blockedActions.Count)]" -ValueColor $p.White
+    foreach ($a in $actions) {
+        switch ($a.status) {
+            'remove' { $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Yellow)[REMOVE]$($p.Reset) $($p.White)$($a.name)$($p.Reset) $($p.Gray)- RIGKIT-added file$($p.Reset)") }
+            'restore' { $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Cyan)[RESTORE]$($p.Reset) $($p.White)$($a.name)$($p.Reset) $($p.Gray)- original from backup$($p.Reset)") }
+            'missing' { $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Gray)[SKIP]$($p.Reset) $($p.Silver)$($a.name) - already absent$($p.Reset)") }
+            'blocked' { $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($a.name)$($p.Reset) $($p.Red)- $($a.reason)$($p.Reset)") }
+            default { $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Gray)[SKIP]$($p.Reset) $($p.Silver)$($a.name) - $($a.reason)$($p.Reset)") }
+        }
+    }
+    if ($isUninstalled) {
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'This manifest is already marked as uninstalled.'
+    } elseif ($blockedActions.Count -gt 0) {
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Preview only - resolve blocked items before restoring. Nothing was changed.'
+    } else {
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Preview only - nothing changed. Restore needs typed RESTORE. Only manifest files are touched.'
+    }
+    return @($lines.ToArray())
+}
+
+function Format-ClayPotatoRestoreResultCard {
+    param($Result, [switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Result) { return @('No Clay Potato restore result available.') }
+    $ok = [bool]$Result.ok
+    $nameText = ''
+    if ($Result.PSObject.Properties['gameName'] -and $Result.gameName) { $nameText = [string]$Result.gameName }
+    elseif ($Result.PSObject.Properties['targetDir'] -and $Result.targetDir) { $nameText = Split-Path -Leaf ([string]$Result.targetDir) }
+    if (-not $nameText) { $nameText = 'Clay Potato' }
+    Add-ClayPotatoCardTop -Lines $lines -P $p -Title "RESTORE RESULT - $nameText" -Badge $(if ($ok) { '[RESTORED]' } else { '[RESTORE FAILED]' }) -BadgeColor $(if ($ok) { $p.Green } else { $p.Red })
+    if ($ok) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$Result.targetDir) -ValueColor $p.Silver
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Results' -Value "removed $($Result.removed), restored $($Result.restored), missing $($Result.missing)" -ValueColor $p.White
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Manifest' -Value ("$($Result.manifestPath) [uninstalled]") -ValueColor $p.Silver
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'All recorded changes were undone. Other DLLs, mods, or files were left alone.'
+    } else {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($Result.error)$($p.Reset)")
+        if (@($Result.results).Count -gt 0) {
+            foreach ($r in @($Result.results | Where-Object { $_ -and -not $_.ok } | Select-Object -First 5)) {
+                $tag = if ($r.status -eq 'blocked') { '[BLOCKED]' } else { '[FAILED]' }
+                $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)$tag$($p.Reset) $($p.White)$($r.name)$($p.Reset) $($p.Red)- $($r.message)$($p.Reset)")
+            }
+        }
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Manifest was left active. Inspect blocked items before trying again.'
+    }
+    return @($lines.ToArray())
+}
+
+function Format-ClayPotatoBiasChangePreviewCard {
+    param($Preview, [switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Preview) { return @('No Change Bias preview available.') }
+    if (-not $Preview.ok) {
+        Add-ClayPotatoCardTop -Lines $lines -P $p -Title 'CHANGE BIAS PREVIEW' -Badge '[BLOCKED]' -BadgeColor $p.Red
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($Preview.error)$($p.Reset)")
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Nothing was written.'
+        return @($lines.ToArray())
+    }
+    $canApply = [bool]$Preview.canApply
+    $issues = @($Preview.issues | Where-Object { $_ })
+    $integrityOk = [bool](@($issues | Where-Object { $_.status -eq 'changed' -or $_.status -eq 'missing' -or $_.kind -eq 'manifest' -or $_.kind -eq 'target' }).Count -eq 0)
+    Add-ClayPotatoCardTop -Lines $lines -P $p -Title "CHANGE BIAS PREVIEW - $($Preview.gameName)" -Badge $(if ($canApply) { '[READY]' } else { '[BLOCKED]' }) -BadgeColor $(if ($canApply) { $p.Green } else { $p.Red })
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Target' -Value ([string]$Preview.targetDir) -ValueColor $p.Silver
+    if (@($Preview.proxies).Count -gt 0) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Proxies' -Value (@($Preview.proxies) -join ', ') -ValueColor $p.White
+    }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$($Preview.oldBias) -> +$($Preview.newBias)") -ValueColor $p.Cyan
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'File' -Value 'claypotato.ini only (proxy DLLs and Engine.ini stay untouched)' -ValueColor $p.White
+    if ($integrityOk) {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Integrity' -Value "[OK] $($Preview.filesChecked) installed file(s) match manifest hashes" -ValueColor $p.Green
+    } else {
+        Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Integrity' -Value '[BLOCKED] installed files do not match manifest hashes' -ValueColor $p.Red
+    }
+    foreach ($issue in @($issues | Select-Object -First 4)) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($issue.name)$($p.Reset) $($p.Red)- $($issue.reason)$($p.Reset)")
+    }
+    if ($issues.Count -gt 4) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.Silver)+$($issues.Count - 4) more issue(s)$($p.Reset)")
+    }
+    $biasToken = 'BIAS'
+    try {
+        $cfg = Get-ClayPotatoConfig
+        if ($cfg.safety.PSObject.Properties['biasToken'] -and $cfg.safety.biasToken) { $biasToken = [string]$cfg.safety.biasToken }
+    } catch { }
+    $footer = if ($canApply) { "Preview only - nothing written. Type $biasToken to update claypotato.ini only." } else { 'Preview only - nothing written. Resolve the blockers before changing bias.' }
+    Add-ClayPotatoCardBottom -Lines $lines -P $p -Note $footer
+    return @($lines.ToArray())
+}
+
+function Format-ClayPotatoBiasChangeResultCard {
+    param($Result, [switch]$Color)
+    $p = Get-ClayPotatoUiPalette -Color:$Color
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (-not $Result) { return @('No Change Bias result available.') }
+    $ok = [bool]$Result.ok
+    $nameText = if ($Result.PSObject.Properties['gameName'] -and $Result.gameName) { [string]$Result.gameName } else { '' }
+    Add-ClayPotatoCardTop -Lines $lines -P $p -Title "CHANGE BIAS RESULT - $nameText" -Badge $(if ($ok) { '[BIAS UPDATED]' } else { '[FAILED]' }) -BadgeColor $(if ($ok) { $p.Green } else { $p.Red })
+    if (-not $ok) {
+        $lines.Add("  $($p.Gray)|$($p.Reset) $($p.Red)[BLOCKED]$($p.Reset) $($p.White)$($Result.error)$($p.Reset)")
+        Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Nothing was changed.'
+        return @($lines.ToArray())
+    }
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Bias' -Value ("+$($Result.oldBias) -> +$($Result.newBias)") -ValueColor $p.Cyan
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Scope' -Value 'claypotato.ini only; proxy DLLs and Engine.ini untouched' -ValueColor $p.White
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'History' -Value "$($Result.biasHistoryCount) change(s) recorded in manifest" -ValueColor $p.Silver
+    Add-ClayPotatoCardRow -Lines $lines -P $p -Label 'Manifest' -Value ([string]$Result.manifestPath) -ValueColor $p.Silver
+    Add-ClayPotatoCardBottom -Lines $lines -P $p -Note 'Next: close the game completely and relaunch it so the proxy reloads the new bias.'
+    return @($lines.ToArray())
 }
 
 function Read-ClayPotatoManualPathInteractive {
@@ -2863,9 +3306,10 @@ function Show-ClayPotatoChangeBiasMenu {
     $newBias = Select-ClayPotatoBiasInteractive -CurrentValue $currentVal -Title "CHANGE BIAS: $($selected.gameName)" -Subtitle 'Only claypotato.ini is rewritten; proxy DLLs and Engine.ini stay untouched' -MenuKey 'claypotatobiaschange'
     if ($null -eq $newBias) { return }
     $preview = Get-ClayPotatoBiasChangePreview -ManifestPath ([string]$selected.manifestPath) -Bias $newBias
+    $clayColor = Test-ClayPotatoInteractiveColor
     Clear-Host
     Show-ClayPotatoBanner
-    Write-ClayPotatoLines $preview.lines
+    Write-ClayPotatoLines (Format-ClayPotatoBiasChangePreviewCard -Preview $preview -Color:$clayColor)
     if (-not $preview.ok -or -not $preview.canApply) {
         Read-Host "  Press Enter to continue"
         return
@@ -2876,7 +3320,7 @@ function Show-ClayPotatoChangeBiasMenu {
         if ($cfg.safety.PSObject.Properties['biasToken'] -and $cfg.safety.biasToken) { $tokenExpected = [string]$cfg.safety.biasToken }
     } catch { }
     Write-Host ''
-    $token = (Read-Host "  Type $tokenExpected to update bias, or Enter to cancel").Trim().ToUpperInvariant()
+    $token = (Read-Host "  Type $tokenExpected to apply, Enter cancels").Trim().ToUpperInvariant()
     if ($token -ne $tokenExpected.ToUpperInvariant()) {
         Write-Host "  ${gry}Bias change cancelled.$rst"
         Read-Host "  Press Enter to continue"
@@ -2885,15 +3329,7 @@ function Show-ClayPotatoChangeBiasMenu {
     $res = Invoke-ClayPotatoBiasChange -ManifestPath ([string]$selected.manifestPath) -Bias $newBias -Approved -ConfirmToken $token
     Clear-Host
     Show-ClayPotatoBanner
-    if ($res.ok) {
-        Write-Host "  ${grn}[BIAS UPDATED]$rst +$($res.oldBias) -> +$($res.newBias)   ${gry}(claypotato.ini only)$rst"
-        Write-Host "  ${gry}Manifest: $($res.manifestPath)$rst"
-        Write-Host ''
-        $lines = @('Next steps:', '  Close the game completely and relaunch it so the proxy reloads the new bias.', '  Proxy DLLs and Engine.ini were not changed.', '  Use Installed Manifests & Restore any time to undo this install.')
-        Write-ClayPotatoLines $lines
-    } else {
-        Write-Host "  ${red}[BIAS CHANGE REFUSED / FAILED]$rst $($res.error)"
-    }
+    Write-ClayPotatoLines (Format-ClayPotatoBiasChangeResultCard -Result $res -Color:$clayColor)
     Read-Host "  Press Enter to continue"
 }
 
@@ -2908,7 +3344,10 @@ function Get-ClayPotatoScopeLines {
     $lines.Add('Full Clay Potato: local x64 d3d9.dll and/or d3d11.dll proxy forwarded to System32.')
     $lines.Add('  D3D9 patches IDirect3DDevice9 vtable index 69 (SetSamplerState), Reset, and state blocks.')
     $lines.Add('  D3D11 patches ID3D11Device vtable index 23 (CreateSamplerState) and adjusts MipLODBias.')
-    $lines.Add('  Needs an x64 executable with supported static d3d9.dll or d3d11.dll imports.')
+    $lines.Add('  Needs x64. Static d3d9.dll/d3d11.dll imports are preferred; a heuristic dynamic D3D11 hint can be opted in.')
+    $lines.Add('  Dynamic D3D11 hint: d3d11.dll + D3D11CreateDevice strings with LoadLibrary/GetProcAddress imports.')
+    $lines.Add('  Dynamic hint is heuristic, never automatic, and requires explicit typed D3D11 opt-in.')
+    $lines.Add('  Dynamic opt-in may still fail at runtime; unsigned proxies may trigger anti-cheat or online rejection.')
     $lines.Add('  User bias range 0.00 to +15.99 (wider than DXVK +1.0); DLL clamp -16.0 to +15.99.')
     $lines.Add('  The local DLLs are unsigned; some overlays, anti-cheat, or online policies may reject them.')
     $lines.Add('  Texture sampling only; native resolution is preserved and no FPS gain is promised.')
@@ -2925,6 +3364,7 @@ function Get-ClayPotatoScopeLines {
     } catch { }
     $lines.Add('Every install is preview-first with typed OVERWRITE (if needed), typed CLAY, per-game manifest in Backups\\ClayPotato.')
     $lines.Add("Changing bias verifies installed file hashes first, rewrites only claypotato.ini, and needs typed $biasTokenLabel.")
+    $lines.Add('Dynamic D3D11 opt-in is recorded in the manifest and removed by normal typed RESTORE.')
     $lines.Add('Restore is typed RESTORE and touches only files recorded in that manifest.')
     $lines.Add('RIGKIT never writes to System32, SysWOW64, or the Windows folder.')
     return @($lines.ToArray())
@@ -2958,12 +3398,13 @@ function Show-ClayPotatoRestoreMenu {
     if (-not ([int]::TryParse([string]$pick, [ref]$idx) -and $idx -ge 1 -and $idx -le $shown.Count)) { return }
     $selected = $shown[$idx - 1]
     $preview = Get-ClayPotatoRestorePreview -ManifestPath ([string]$selected.manifestPath)
+    $clayColor = Test-ClayPotatoInteractiveColor
     Clear-Host
     Show-ClayPotatoBanner
-    Write-ClayPotatoLines $preview.lines
+    Write-ClayPotatoLines (Format-ClayPotatoRestorePreviewCard -Preview $preview -Color:$clayColor)
     if (-not $preview.ok) { Read-Host "  Press Enter to continue"; return }
     Write-Host ''
-    $token = (Read-Host "  Type $($script:ClayPotatoRestoreToken) to restore, or Enter to cancel").Trim().ToUpperInvariant()
+    $token = (Read-Host "  Type $($script:ClayPotatoRestoreToken) to restore, Enter cancels").Trim().ToUpperInvariant()
     if ($token -ne ([string]$script:ClayPotatoRestoreToken).ToUpperInvariant()) {
         Write-Host "  ${gry}Restore cancelled.$rst"
         Read-Host "  Press Enter to continue"
@@ -2972,13 +3413,7 @@ function Show-ClayPotatoRestoreMenu {
     $res = Invoke-ClayPotatoRestore -ManifestPath ([string]$selected.manifestPath) -Approved -ConfirmToken $token
     Clear-Host
     Show-ClayPotatoBanner
-    if ($res.ok) {
-        Write-Host "  ${grn}[RESTORED]$rst removed=$($res.removed) restored=$($res.restored) missing=$($res.missing)"
-        Write-Host "  ${gry}Manifest marked uninstalled: $($res.manifestPath)$rst"
-    } else {
-        Write-Host "  ${red}[RESTORE INCOMPLETE]$rst $($res.error)"
-        foreach ($r in @($res.results)) { Write-Host "    $($r.status): $($r.name) - $($r.message)" }
-    }
+    Write-ClayPotatoLines (Format-ClayPotatoRestoreResultCard -Result $res -Color:$clayColor)
     Read-Host "  Press Enter to continue"
 }
 
@@ -3096,9 +3531,30 @@ function Show-ClayPotatoMenu {
                 Read-Host "  Press Enter to continue"
                 continue
             }
+            $clayColor = Test-ClayPotatoInteractiveColor
             Clear-Host
             Show-ClayPotatoBanner
-            Write-ClayPotatoLines (Format-ClayPotatoInstallPlan -Plan $plan)
+            Write-ClayPotatoLines (Format-ClayPotatoInstallPreviewCard -Plan $plan -Color:$clayColor)
+            if ($plan.dynamicD3D11OptInAvailable -and -not $plan.dynamicD3D11OptInUsed) {
+                $dynTokenExpected = Get-ClayPotatoDynamicOptInToken
+                Write-Host ''
+                Write-Host "  ${yel}[D3D11 HINT]$rst Heuristic dynamic D3D11 load hint detected. Opt-in is never automatic; the unsigned proxy may still fail or be rejected by anti-cheat/online services."
+                $dynAnswer = (Read-Host "  Type $dynTokenExpected to add experimental d3d11.dll, or Enter to skip").Trim().ToUpperInvariant()
+                if ($dynAnswer -eq $dynTokenExpected.ToUpperInvariant()) {
+                    try {
+                        $plan = New-ClayPotatoInstallPlan -Game $script:ClayPotatoSelectedGame -Bias ([decimal]$script:ClayPotatoBias) -IncludeNoGrass:([bool]$script:ClayPotatoIncludeNoGrass) -AllowDynamicD3D11
+                    } catch {
+                        Clear-Host
+                        Show-ClayPotatoBanner
+                        Write-Host "  ${red}[ERROR]$rst Could not rebuild plan with D3D11 opt-in: $($_.Exception.Message)"
+                        Read-Host "  Press Enter to continue"
+                        continue
+                    }
+                    Clear-Host
+                    Show-ClayPotatoBanner
+                    Write-ClayPotatoLines (Format-ClayPotatoInstallPreviewCard -Plan $plan -Color:$clayColor)
+                }
+            }
             if ($opt -eq '5') { Read-Host "  Press Enter to continue"; continue }
             if (-not $plan.canInstall) {
                 Read-Host "  Press Enter to continue"
@@ -3107,7 +3563,7 @@ function Show-ClayPotatoMenu {
             Write-Host ''
             $allowOverwrite = $false
             if ($plan.requiresOverwrite) {
-                $ow = (Read-Host "  Existing wrapper file(s) will be replaced. Type OVERWRITE to approve, or Enter to cancel").Trim().ToUpperInvariant()
+                $ow = (Read-Host "  Type OVERWRITE to replace existing wrapper file(s), Enter cancels").Trim().ToUpperInvariant()
                 if ($ow -ne 'OVERWRITE') {
                     Write-Host "  ${gry}Install cancelled.$rst"
                     Read-Host "  Press Enter to continue"
@@ -3115,7 +3571,7 @@ function Show-ClayPotatoMenu {
                 }
                 $allowOverwrite = $true
             }
-            $token = (Read-Host "  Type CLAY to install, or Enter to cancel").Trim().ToUpperInvariant()
+            $token = (Read-Host "  Type CLAY to install, Enter cancels").Trim().ToUpperInvariant()
             if ($token -ne 'CLAY') {
                 Write-Host "  ${gry}Install cancelled.$rst"
                 Read-Host "  Press Enter to continue"
@@ -3124,19 +3580,7 @@ function Show-ClayPotatoMenu {
             $res = Invoke-ClayPotatoInstall -Plan $plan -Approved -ConfirmToken $token -AllowOverwrite:$allowOverwrite
             Clear-Host
             Show-ClayPotatoBanner
-            if ($res.ok) {
-                $ngResultNote = if ($res.noGrassSkipped) { ' (requested ON, skipped: clay-only)' } else { '' }
-                Write-Host "  ${grn}[INSTALLED]$rst bias=+$($res.bias) noGrass=$($res.includeNoGrass)$ngResultNote files=$($res.filesWritten) backups=$($res.backedUp)"
-                if ($res.noGrassSkipped) {
-                    Write-Host "  ${yel}[NO GRASS SKIPPED]$rst $(@($res.noGrassSkipReasons) -join ' ')"
-                }
-                Write-Host "  ${gry}Manifest: $($res.manifestPath)$rst"
-                Write-Host ''
-                $lines = @('Next steps:', '  Close the game if it was open, then restart it normally.', '  If the game uses anti-cheat or rejects the local DLL, restore this manifest.', '  Use [8] Installed Manifests & Restore to undo every recorded change.')
-                Write-ClayPotatoLines $lines
-            } else {
-                Write-Host "  ${red}[INSTALL REFUSED / FAILED]$rst $($res.error)"
-            }
+            Write-ClayPotatoLines (Format-ClayPotatoInstallResultCard -Result $res -Color:$clayColor)
             Read-Host "  Press Enter to continue"
             continue
         }

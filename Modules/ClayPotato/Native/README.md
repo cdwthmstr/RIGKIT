@@ -46,6 +46,20 @@ receives both DLLs and one shared `claypotato.ini`. Targets with unsupported
 imports in one API still install the other API when it is supported, with a
 preview warning.
 
+For x64 targets with no static `d3d11.dll` imports, RIGKIT may also report a
+heuristic dynamic D3D11 load hint when the executable imports
+`LoadLibrary*`/`GetProcAddress` from kernel32/kernelbase/library-loader API-set
+DLLs and contains `d3d11.dll` plus `D3D11CreateDevice` or
+`D3D11CreateDeviceAndSwapChain` strings (bounded ASCII/UTF-16LE scan). This
+hint is experimental, never adds `d3d11.dll` automatically, and requires
+explicit typed `D3D11` opt-in in the interactive preview/install flow (or
+`-AllowDynamicD3D11` on the planner). Opt-in installs record
+`dynamicOptIn`/`detection` proxy metadata and
+`dynamicD3D11Hint`/`dynamicD3D11OptInUsed` manifest fields; restore still only
+removes or restores manifest-recorded files. Dynamic loading may still fail at
+runtime, and the unsigned local proxy may be rejected by anti-cheat or online
+game policies.
+
 RIGKIT deploys only into a selected game folder after preview and typed `CLAY`
 confirmation, records every written file in a manifest under
 `Backups\ClayPotato\`, and restores those files with typed `RESTORE`. Restore
